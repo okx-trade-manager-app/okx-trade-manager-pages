@@ -1,6 +1,6 @@
 import initSQLite from './vendor/sqlite/sqlite3.mjs';
 import { queryTradeDetail, queryTradeHistory } from './trade-history.mjs';
-import { localSyncContext,stagePreview } from './sync-stage.mjs';
+import { localSyncContext,stagePreview,checkHistoryProof } from './sync-stage.mjs';
 
 const filename = '/okx-trade-manager.sqlite';
 const appPath = new URL('.', self.location.href).pathname;
@@ -38,6 +38,15 @@ function readStored(read, mode = 'w') {
   } finally {
     db.close();
   }
+}
+
+async function readStoredAsync(read,mode='r') {
+  if(!pool.getFileNames().includes(filename))return null;
+  const db=new pool.OpfsSAHPoolDb(filename,mode);
+  try{
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;');
+    return db.selectValue('SELECT COUNT(*) FROM sqlite_schema')?await read(db):null;
+  }finally{db.close();}
 }
 
 function validateSource(db) {
@@ -138,7 +147,7 @@ function exportStored(){
 }
 function adapter(db){return {prepare:sql=>({get:(...args)=>db.selectObject(sql,args.length?args:undefined),
   all:(...args)=>db.selectObjects(sql,args.length?args:undefined),run:(...args)=>db.exec(args.length?{sql,bind:args}:sql)}),exec:sql=>db.exec(sql)};}
-self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId, uid, preview } }) => {
+self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId, uid, preview, proof } }) => {
   try {
     if (type === 'trade-detail' && (typeof cycleId !== 'string' || (!/^BTC-[A-Z]$/.test(cycleId) &&
         (!/^[1-9]\d{0,18}$/.test(cycleId) || BigInt(cycleId) > 9223372036854775807n)))) {
@@ -157,10 +166,12 @@ self.addEventListener('message', async ({ data: { id, type, file, replace, filte
         if (type === 'sync-context' || type === 'stage-preview') {
           if (typeof uid!=='string'||!/^\d{1,30}$/.test(uid)) throw new DatabaseError('账户无法核对。');
           try {
-            const value=readStored(db=>{
-              if(type==='sync-context')return localSyncContext(adapter(db),uid);
+            const value=await readStoredAsync(async db=>{
+              const connection=adapter(db),context=localSyncContext(connection,uid);
+              const proofAccount=context.account==='unbound'&&proof?await checkHistoryProof(connection,uid,proof):'unbound';
+              if(type==='sync-context')return {...context,account:context.account==='unbound'?proofAccount:context.account};
               const stage=new sqlite.oo1.DB(':memory:');
-              try {return stagePreview(adapter(db),adapter(stage),{...preview,uid});}
+              try {return stagePreview(connection,adapter(stage),{...preview,uid},proofAccount);}
               finally{stage.close();}
             }, 'r');
             if (!value)throw new DatabaseError('请先导入本机历史库，再生成增量预览。');

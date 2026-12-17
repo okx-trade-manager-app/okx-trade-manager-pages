@@ -14,6 +14,7 @@ export class ReadError extends Error {
 }
 function safeError(http,code,wait) {
   if(http===429 || ['50011','50040','50061'].includes(code)) return new ReadError('rate',wait);
+  if(['50101','50119'].includes(code))return new ReadError('region');
   if(http>=500) return new ReadError('server');
   if(['50102','50107','50112'].includes(code)) return new ReadError('clock');
   if(['50101','50103','50105','50110','50119','50111','50113','50114','50120','50121'].includes(code))
@@ -24,12 +25,12 @@ function safeError(http,code,wait) {
 export const errorText=Object.freeze({rate:'OKX 读取频率受限，请稍后重试。',server:'OKX 暂时不可用，请稍后重试。',
   clock:'签名时间不正确，请核对手机时间或重新测试连接。',ip:'当前网络出口不在这把密钥的 IP 白名单。',
   signature:'OKX 签名校验失败，请核对 Secret。',passphrase:'OKX Passphrase 不正确。',permission:'只接受权限仅为 Read 的专用密钥。',
-  invalidKey:'OKX 不接受这把密钥，请检查是否失效或属于不同地区。',denied:'OKX 拒绝了请求，请检查权限、地区和网络。',
+  region:'Global 接口不接受此密钥，请核对账户地区及正式／模拟环境。',invalidKey:'OKX 不接受这把密钥，请检查是否失效或属于不同地区。',denied:'OKX 拒绝了请求，请检查权限、地区和网络。',
   timeout:'本次读取超时。',offline:'手机处于离线状态。',network:'无法连接 OKX，请检查当前网络；已保存的历史不受影响。',
-  locked:'连接已锁定，请重新解锁。',unexpected:'OKX 返回无法使用的数据，已保留上次成功结果。'});
+  locked:'连接已取消，请重新测试。',unexpected:'OKX 返回无法使用的数据，已保留上次成功结果。'});
 const text=(value,length)=>typeof value==='string' && value.length>0 && value.length<=length && /^[\x21-\x7e]+$/.test(value);
 export function validCredentials(c){ return !!c && text(c.key,160)&&text(c.secret,256)&&text(c.pass,160); }
-export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=pause, now=Date.now}={}) {
+export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=pause, now=Date.now,authTimeout=12000,readTimeout=10000}={}) {
   if(!validCredentials(credentials))throw new ReadError('invalidKey');
   let {key,pass}=credentials;
   const raw=enc.encode(credentials.secret);
@@ -38,7 +39,7 @@ export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=
   finally {raw.fill(0);}
   let offset=0,uid=null,last=0;
   const rootAbort=new AbortController();
-  async function request(path,signed, retry=true){
+  async function request(path,signed, stage="business"){
     let attempts=0;
     for(;;){
       if(rootAbort.signal.aborted)throw new ReadError('locked');
@@ -53,7 +54,8 @@ export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=
           'OK-ACCESS-SIGN':btoa(String.fromCharCode(...new Uint8Array(mac)))});
       }
       if(rootAbort.signal.aborted)throw new ReadError('locked');
-      const t=AbortSignal.timeout(8500);
+      const auth=stage!=="business";
+      const t=AbortSignal.timeout(auth?authTimeout+(attempts?4000:0):readTimeout);
       let error, response;
       try{
         last=now();
@@ -72,17 +74,19 @@ export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=
         error=e instanceof ReadError?e:new ReadError(rootAbort.signal.aborted?'locked':t.aborted?'timeout':
           globalThis.navigator?.onLine===false?'offline':'network');
       }
-      if(!retry || attempts++ || !['rate','timeout','network','server'].includes(error.key) || error.retryAfter>6000)throw error;
+      error.stage=stage;
+      if(attempts++ || !(auth?['rate','timeout','network','server']:['rate','server']).includes(error.key) || error.retryAfter>6000)throw error;
       await wait(Math.max(error.retryAfter,error.key==='rate'?1500:650));
     }
   }
   async function authenticate(){
     uid=null;
-    const start=now(), [clock]=await request('/api/v5/public/time',false);
+    const [clock]=await request('/api/v5/public/time',false,'time');
     if(!/^\d{13}$/.test(clock?.ts??''))throw new ReadError('clock');
-    offset=Number(clock.ts)-Math.floor((start+now())/2);
-    const [cfg]=await request('/api/v5/account/config',true);
-    if(cfg?.perm!=='read_only')throw new ReadError('permission');
+    offset=Number(clock.ts)-now();
+    const [cfg]=await request('/api/v5/account/config',true,'account');
+    if(typeof cfg?.perm!=='string'||!cfg.perm)throw Object.assign(new ReadError('unexpected'),{stage:'account'});
+    if(cfg.perm!=='read_only')throw Object.assign(new ReadError('permission'),{stage:'account',notReadOnly:true});
     if(typeof cfg.uid!=='string'||!/^\d{1,30}$/.test(cfg.uid))throw new ReadError('unexpected');
     uid=cfg.uid;
     return {uid,mode:cfg.posMode};

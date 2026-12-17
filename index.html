@@ -113,7 +113,7 @@
           <h2 class="about-title"><img src="./icons/icon-192.png" width="28" height="28" alt="">应用信息</h2>
           <dl>
             <div><dt>应用名称</dt><dd>OKX Trade Manager</dd></div>
-            <div><dt>测试版本</dt><dd id="running-version">P0-09C-R3</dd></div>
+            <div><dt>测试版本</dt><dd id="running-version">P0-09C-R4</dd></div>
             <div><dt>离线状态</dt><dd id="offline-status" role="status">应用外壳尚未完成缓存</dd></div>
           </dl>
           <button class="trade-control" id="check-update" type="button" hidden>检查更新</button>
@@ -157,27 +157,26 @@
           <div><dt>最近成功读取（北京时间）</dt><dd id="okx-last">尚无</dd></div></dl>
           <div class="okx-actions">
             <button type="button" id="okx-edit" class="trade-control">配置专用只读密钥</button>
-            <button type="button" id="okx-lock" class="trade-control" hidden>锁定连接</button>
+            <button type="button" id="okx-retest" class="trade-control" hidden>重新测试连接</button>
             <button type="button" id="okx-remove" class="trade-control" hidden>解除并清除本机密钥</button>
           </div>
           <form id="okx-connect-form" class="okx-form" autocomplete="off" hidden>
             <label>API Key<input id="okx-key" type="password" autocomplete="off" maxlength="160" required></label>
             <label>Secret<input id="okx-secret" type="password" autocomplete="off" maxlength="256" required></label>
             <label>OKX Passphrase<input id="okx-pass" type="password" autocomplete="off" maxlength="160" required></label>
-            <label>本机解锁口令（至少 12 个字符）<input id="okx-local-pass" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
-            <label>再次输入本机解锁口令<input id="okx-local-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
-            <p class="trade-detail-hint">解锁口令不是 OKX Passphrase。密文只放在此浏览器，不进入交易库备份。忘记口令只能清除后重新配置；解锁期间仍请保护设备与浏览器。</p>
-            <label class="okx-confirm"><input id="okx-dedicated" type="checkbox" required> 这是本应用专用的只读密钥，不是 Quant Trader 的交易密钥。</label>
-            <button type="submit" class="trade-control" id="okx-connect">测试连接并加密保存</button>
+            <button type="submit" class="trade-control" id="okx-connect">保存并测试连接</button>
           </form>
           <form id="okx-unlock-form" class="okx-form" autocomplete="off" hidden>
-            <label>本机解锁口令<input id="okx-unlock-pass" type="password" autocomplete="off" minlength="12" maxlength="256" required></label>
-            <button type="submit" class="trade-control" id="okx-unlock">解锁并读取</button>
+            <label>旧版口令（仅迁移一次，可改为重填三项 API 配置）<input id="okx-unlock-pass" type="password" autocomplete="off" minlength="12" maxlength="256" required></label>
+            <button type="submit" class="trade-control" id="okx-unlock">迁移旧配置</button>
           </form>
           <div class="okx-actions">
-            <button type="button" class="trade-control" id="okx-refresh" hidden>手动读取账户</button>
+            <button type="button" class="trade-control" id="okx-refresh" hidden>获取最新数据</button>
             <button type="button" class="trade-control" id="okx-incremental" hidden>生成增量预览</button>
           </div>
+          <p id="okx-binding-status" class="trade-detail-hint">历史账户待核对，不会自动入库。</p>
+          <label for="okx-binding-file">历史库核对文件（仅首次绑定）</label>
+          <input id="okx-binding-file" type="file" accept=".okxbind,application/json">
           <p id="okx-note" class="trade-detail-hint" role="status"></p>
           <div id="okx-snapshot" class="okx-results"></div>
           <div id="okx-preview" class="okx-results"></div>
