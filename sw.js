@@ -1,6 +1,6 @@
 const scope = self.registration.scope;
 const cachePrefix = 'okx-trade-manager-shell:' + scope + ':';
-const cacheName = cachePrefix + 'v6';
+const cacheName = cachePrefix + 'v7';
 const indexUrl = new URL('./index.html', scope).href;
 const assets = [
   './index.html',
@@ -13,6 +13,7 @@ const assets = [
   './trade-detail.js',
   './trade-display.js',
   './trade-history.mjs',
+  './history-evidence.mjs',
   './shared/decimal.mjs',
   './shared/trade-cycle-financials.mjs',
   './vendor/sqlite/sqlite3.mjs',

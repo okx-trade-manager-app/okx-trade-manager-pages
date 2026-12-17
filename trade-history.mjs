@@ -1,4 +1,5 @@
-import { parseDecimal } from './shared/decimal.mjs';
+import { loadEvidence, moneyEvents, ordinaryEvidence, strategyEvidence, cycleFundingEntries, exactSum } from './history-evidence.mjs';
+import { parseDecimal, addDecimals } from './shared/decimal.mjs';
 import { readCycleFunding, summarizeCycleFinancials } from './shared/trade-cycle-financials.mjs';
 
 const pageSize = 20;
@@ -40,7 +41,9 @@ function outcome(net) {
   return 'even';
 }
 
-export function queryTradeHistory(db, { view, instrument, direction, profit, start, end, page } = {}) {
+export function queryTradeHistory(db, { view, instrument, direction, profit, start, end, page, sort } = {}) {
+  const index = loadEvidence(db);
+  const strategy = strategyEvidence(db,index);
   const cycles = db.selectObjects(`SELECT CAST(c.cycle_id AS TEXT) AS cycleId, c.inst_id AS instId,
       c.pos_side AS posSide, c.status, c.opened_at_ms AS openedAt, c.closed_at_ms AS closedAt,
       c.source_start_ms AS sourceStart, c.issues_json, i.settle_ccy AS currency
@@ -57,7 +60,7 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
   const other = cycles.length - complete;
   const matches = [];
 
-  for (const cycle of cycles) {
+  for (const cycle of view === 'strategy' ? [] : cycles) {
     if ((cycle.status === closedStatus) !== (view !== 'other')) continue;
     if (instrument && cycle.instId !== instrument) continue;
     if (direction && cycle.posSide !== direction) continue;
@@ -82,16 +85,45 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
       financials, result, issuesJson: cycle.issues_json });
   }
 
+  if (view === 'strategy') for (const record of strategy.items) {
+    const result=outcome(record.netWithFunding);
+    const date=validTime(record.openedAt)===null ? null : shanghaiDay(record.openedAt);
+    if ((instrument && record.instId!==instrument) || (direction && record.posSide!==direction) ||
+        (profit && profit!==result) || ((start || end) && (!date || (start && date<start) || (end && date>end)))) continue;
+    const { cycleId,instId,posSide,status,label,openedAt,closedAt,fillCount,financials,netWithFunding }=record;
+    matches.push({cycleId,instId,posSide,status,label,openedAt,closedAt,fillCount,financials,netWithFunding,result,issuesJson:'[]'});
+  }
+  const compareTime=(a,b,asc=false)=>{
+    const l=a.openedAt, r=b.openedAt;
+    if (l===null || r===null) return (l===null)-(r===null);
+    return asc?l-r:r-l;
+  };
+  if (sort==='oldest' || view==='strategy') matches.sort((a,b)=>compareTime(a,b,sort==='oldest'));
+  if (sort==='profit-desc' || sort==='profit-asc') matches.sort((a,b)=>{
+    const x=parseDecimal(view==='strategy'?a.netWithFunding:a.financials.net);
+    const y=parseDecimal(view==='strategy'?b.netWithFunding:b.financials.net);
+    if (!x || !y) return Number(!x)-Number(!y);
+    const delta=addDecimals(x,y,-1n).units;
+    return (sort==='profit-asc'?1:-1)*(delta>0n?1:delta<0n?-1:0);
+  });
   const pages = Math.max(1, Math.ceil(matches.length / pageSize));
   const current = Number.isSafeInteger(page) ? Math.max(1, Math.min(page, pages)) : 1;
   return {
-    complete, other, total: matches.length, page: current, pages,
+    complete, other, strategies:strategy.items.length,total: matches.length, page: current, pages,
+    independentEvents:moneyEvents(index),
+    strategyOverview:view==='strategy'?{financials:strategy.financials,sharedFunding:strategy.sharedFunding}:null,
     records: matches.slice((current - 1) * pageSize, current * pageSize)
       .map(({ issuesJson, ...record }) => ({ ...record, issues: JSON.parse(issuesJson) })),
   };
 }
 
 export function queryTradeDetail(db, cycleId) {
+  const index=loadEvidence(db);
+  if (typeof cycleId==='string' && cycleId.startsWith('BTC-')) {
+    const strategy=strategyEvidence(db,index);
+    const item=strategy.items.find(r=>r.id===cycleId);
+    return item?{...item,isStrategy:true}:null;
+  }
   const cycle = db.selectObject(`SELECT c.inst_id AS instId, c.pos_side AS posSide, c.status,
       c.opened_at_ms, c.closed_at_ms, c.opened_precision, c.closed_precision, c.issues_json, i.settle_ccy
     FROM trade_cycles AS c LEFT JOIN instrument_specs AS i ON i.inst_id = c.inst_id
@@ -106,6 +138,8 @@ export function queryTradeDetail(db, cycleId) {
           WHEN json_type(f.raw_json, '$.csvLine') IS NOT NULL AND f.filled_at_ms % 1000 = 0 THEN 'second' END
       ) AS time_precision,
       o.ord_id AS matched_order_id,
+      NULLIF(json_extract(o.raw_json,'$.lever'),'') AS leverage,
+      NULLIF(json_extract(o.raw_json,'$.tdMode'),'') AS marginMode,
       CASE WHEN b.bill_id IS NOT NULL THEN json_object('id', b.bill_id, 'type', b.bill_type,
         'subtype', b.bill_subtype, 'ms', b.ts_ms) END AS matched_bill,
       (SELECT json_group_array(a.algo_id ORDER BY a.algo_id)
@@ -121,14 +155,21 @@ export function queryTradeDetail(db, cycleId) {
   const { instId, posSide, status } = cycle;
   const allocations = readFunding(db, cycleId).get(cycleId);
   const financials = summarizeCycleFinancials(fills, settlementCurrency(instId, cycle.settle_ccy), allocations);
+  const evidence=ordinaryEvidence(index,cycleId,fills);
+  const fundingEntries=cycleFundingEntries(db,cycleId);
+  const unique=field=>{const values=[...new Set(fills.map(r=>r[field]).filter(Boolean))];return values.length===1?String(values[0]):null;};
   return {
-    cycleId, instId, posSide, status,
+    cycleId, instId, posSide, status, leverage:unique('leverage'),marginMode:unique('marginMode'),
+    netWithFunding:financials.funding.count && !financials.funding.missing?exactSum([financials.net,financials.funding.amount]):null,
+    hasR4:index.size>0, groups:evidence.groups, orderEvidence:[...evidence.orders.entries()], moneyEvents:[...evidence.money,...fundingEntries],
     opened: storedTime(cycle.opened_at_ms, cycle.opened_precision),
     end: storedTime(cycle.closed_at_ms, cycle.closed_precision),
     issues: JSON.parse(cycle.issues_json), fillCount: fills.length,
     orderCount: new Set(fills.map(fill => fill.matched_order_id).filter(Boolean)).size,
     financials,
-    fills: fills.map(({ time_precision, matched_bill, algoIds, ...fill }) => ({
+    fills: fills.map(({ time_precision, matched_bill, algoIds, leverage: _leverage, marginMode: _mode, ...fill }) => ({
+      evidencePhase:evidence.phases.get(fill.trade_id) ?? null,
+      liquidation:evidence.liquidation.has(fill.trade_id),
       ...fill, time: storedTime(fill.filled_at_ms, time_precision),
       matched_bill: matched_bill === null ? null : JSON.parse(matched_bill),
       algoIds: JSON.parse(algoIds),

@@ -120,8 +120,8 @@ async function importFile(file, replace) {
 
 self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId } }) => {
   try {
-    if (type === 'trade-detail' && (typeof cycleId !== 'string' || !/^[1-9]\d{0,18}$/.test(cycleId) ||
-        BigInt(cycleId) > 9223372036854775807n)) {
+    if (type === 'trade-detail' && (typeof cycleId !== 'string' || (!/^BTC-[A-Z]$/.test(cycleId) &&
+        (!/^[1-9]\d{0,18}$/.test(cycleId) || BigInt(cycleId) > 9223372036854775807n)))) {
       throw new DatabaseError('交易周期 ID 无效。');
     }
     if (!navigator.locks || !navigator.storage?.getDirectory) {

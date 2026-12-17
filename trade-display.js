@@ -15,7 +15,7 @@ const statusLabels = {
 export function tradeStatus(status, issues) {
   const verified = issues.includes(historicalPositionMarker);
   const reasons = issues.filter(issue => issue !== historicalPositionMarker);
-  return { label: verified ? '历史持仓已核验' : statusLabels[status] ?? status, verified, reasons };
+  return { label: verified ? '历史持仓已核验' : statusLabels[status] ?? '状态待核验', verified, reasons };
 }
 
 const shanghaiTime = new Intl.DateTimeFormat('zh-CN', {

@@ -11,13 +11,6 @@
   <script src="./app.js" type="module"></script>
 </head>
 <body>
-  <header class="app-header">
-    <div class="header-inner">
-      <img src="./icons/icon-192.png" width="40" height="40" alt="">
-      <span>OKX Trade Manager</span>
-    </div>
-  </header>
-
   <main class="content">
     <noscript><p class="card">请启用 JavaScript 以切换页面并使用离线功能。</p></noscript>
     <section data-page="home" aria-labelledby="home-title">
@@ -53,12 +46,15 @@
       </div>
       <div id="trade-browser" hidden>
         <div class="trade-views" role="group" aria-label="交易周期类型">
-          <button type="button" data-trade-view="complete" aria-pressed="true">完整交易 <strong id="trade-complete"></strong></button>
-          <button type="button" data-trade-view="other" aria-pressed="false">其他周期 <strong id="trade-other"></strong></button>
+          <button type="button" data-trade-view="complete" aria-pressed="true">普通交易 <strong id="trade-complete"></strong></button>
+          <button type="button" data-trade-view="strategy" aria-pressed="false" hidden>策略交易 <strong id="trade-strategy"></strong></button>
+          <button type="button" hidden data-trade-view="other" aria-pressed="false">其他周期 <strong id="trade-other"></strong></button>
         </div>
-        <form class="card trade-filters" id="trade-filters" aria-label="筛选交易">
+        <details class="card trade-filter-shell" id="trade-filter-shell">
+          <summary><strong>筛选交易</strong><span id="trade-filter-summary">未筛选</span></summary>
+        <form class="trade-filters" id="trade-filters" aria-label="筛选交易">
           <div class="trade-filter-heading">
-            <h2>筛选交易</h2>
+            <span>按北京时间开仓日筛选</span>
             <button class="trade-control" type="reset">清除筛选</button>
           </div>
           <div class="trade-filter-grid">
@@ -72,15 +68,22 @@
               <option value="">全部</option><option value="profit">盈利</option><option value="loss">亏损</option>
               <option value="even">保本</option><option value="incomplete">数据不完整</option>
             </select></label>
+            <label>排序<select name="sort"><option value="">最近开仓</option><option value="oldest">最早开仓</option><option value="profit-desc">净盈亏从高到低</option><option value="profit-asc">净盈亏从低到高</option></select></label>
             <label>开始日期<input name="start" type="date" aria-describedby="trade-date-hint"></label>
             <label>结束日期<input name="end" type="date" aria-describedby="trade-date-hint"></label>
           </div>
           <p id="trade-date-hint">按北京时间开仓日筛选，开仓日缺失时使用周期起始日。</p>
         </form>
+        </details>
         <div class="trade-results-heading">
           <h2 id="trade-results" tabindex="-1" role="status"></h2>
-          <p>净盈亏 = 已实现 PnL + 手续费，资金费单列。</p>
+          <p id="trade-basis">净盈亏不含资金费。</p>
         </div>
+        <div id="strategy-overview" hidden></div>
+        <details id="independent-events" class="card event-library" hidden>
+          <summary>独立资金与其他历史事件 <span id="independent-count"></span></summary>
+          <div id="independent-event-rows"></div>
+        </details>
         <div class="trade-list" id="trade-list"></div>
         <div class="trade-pagination" id="trade-pagination" role="group" aria-label="交易列表分页" hidden>
           <button class="trade-control" type="button" id="trade-previous">上一页</button>
@@ -91,7 +94,7 @@
     </section>
 
     <section data-page="stats" aria-labelledby="stats-title" hidden>
-      <h1 id="stats-title" tabindex="-1">统计</h1>
+      <h1 id="stats-title" tabindex="-1">交易统计</h1>
       <div class="card empty-state">
         <span class="tile-icon" aria-hidden="true"><span class="icon icon-stats"></span></span>
         <h2>收益统计待接入</h2>
@@ -100,7 +103,7 @@
     </section>
 
     <section data-page="review" aria-labelledby="review-title" hidden>
-      <h1 id="review-title" tabindex="-1">复盘</h1>
+      <h1 id="review-title" tabindex="-1">交易复盘</h1>
       <div class="card empty-state">
         <span class="tile-icon" aria-hidden="true"><span class="icon icon-review"></span></span>
         <h2>交易复盘待接入</h2>
@@ -112,9 +115,10 @@
       <h1 id="settings-title" tabindex="-1">设置</h1>
       <div class="settings-grid">
         <div class="card settings-card">
-          <h2>应用信息</h2>
+          <h2 class="about-title"><img src="./icons/icon-192.png" width="28" height="28" alt="">应用信息</h2>
           <dl>
             <div><dt>应用名称</dt><dd>OKX Trade Manager</dd></div>
+            <div><dt>测试版本</dt><dd>P0-09C</dd></div>
             <div><dt>离线状态</dt><dd id="offline-status" role="status">应用外壳尚未完成缓存</dd></div>
           </dl>
         </div>
@@ -133,7 +137,7 @@
           <div class="database-import">
             <div id="database-import-initial">
                 <label for="database-file">首次导入历史数据库</label>
-                <p id="database-file-hint">请选择下载的 okx-trade-manager.sqlite。数据只保存在这台设备。</p>
+                <p id="database-file-hint">请选择你保存的历史 SQLite 文件。数据只保存在这台设备。</p>
               </div>
               <div id="database-import-existing" hidden>
                 <p>日常增量导入尚未开放。更新应用不需要重新导入历史数据库。</p>
