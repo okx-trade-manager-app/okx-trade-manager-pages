@@ -16,49 +16,66 @@ function list(data){
 function card(title,...nodes){const n=element('section',undefined,'card dash-card');n.append(element('h2',title),...nodes);return n;}
 function rowLabel(key){return {long:'做多',short:'做空',unknown:'方向未知',ordinary:'普通交易',strategy:'策略交易'}[key]??key.replace('-USDT-SWAP','');}
 const pointName=(row,short=false)=>row?.[2]===undefined?String(row?.[0]??''):(short?localTime(row[2],'second').split(' ').at(-1):localTime(row[2],'second'));
-function spark(values){
+function spark(values,range=[]){
  const rows=values.filter(row=>row[1]!=null&&Number.isFinite(Number(row[1])));
  if(!rows.length)return element('p','暂无可绘制数据','trade-detail-hint');
- const data=rows.map(row=>Number(row[1]));
- const low=Math.min(0,...data),high=Math.max(0,...data),span=high-low||1;
+ const rowsTime=rows.map(r=>r[2]??Date.parse(r[0]+'T23:59:59.999+08:00'));
+ const first=range[0]??Date.parse(rows[0][0]+'T00:00:00+08:00');
+ const last=Math.max(first+1,range[1]??Date.parse(rows.at(-1)[0]+'T23:59:59.999+08:00'));
+ const valuesNum=rows.map(row=>Number(row[1])),low=Math.min(0,...valuesNum),high=Math.max(0,...valuesNum),span=high-low||1;
  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
- svg.setAttribute('viewBox','0 0 360 164');svg.setAttribute('class','dash-curve');
- svg.setAttribute('role','img');svg.setAttribute('aria-label','累计净盈亏，金额单位 USDT，时间为北京时间');
- const wrap=element('div'), selected=element('p',undefined,'trade-detail-hint');selected.setAttribute('aria-live','polite');
+ svg.setAttribute('viewBox','0 0 360 164');svg.setAttribute('class','dash-curve');svg.setAttribute('tabindex','0');
+ svg.setAttribute('role','group');svg.setAttribute('aria-label','累计净盈亏，左右方向键选择数据点，时间为北京时间');
+ const wrap=element('div'), selected=element('p',undefined,'trade-detail-hint curve-selection');selected.setAttribute('aria-live','polite');
  const node=(tag,attrs,content)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(content!==undefined)n.textContent=content;svg.append(n);return n;};
- const times=rows.map(r=>r[2]??Date.parse(r[0]+'T00:00:00+08:00'));
- const first=times[0],last=times.at(-1),width=last-first;
- const x=i=>Number.isFinite(width)&&width>0?58+286*(times[i]-first)/width:201;
+ const x=t=>58+286*(t-first)/(last-first);
  const y=v=>high===low?76:122-(v-low)/span*99;
  const grid=(x1,y1,x2,y2,css)=>node('line',{x1,y1,x2,y2,class:css});
  const label=(str,x,y,anchor='start')=>node('text',{x,y,'text-anchor':anchor,class:'curve-label'},str);
  const axisNumber=n=>Intl.NumberFormat('zh-CN',{notation:'compact',maximumSignificantDigits:4}).format(n);
+ const axisTime=t=>localTime(t).slice(5,10)+(rows[0][0]===rows.at(-1)[0]&&last-first<86400000?' '+localTime(t).slice(11,16):'');
  grid(58,23,58,122,'curve-axis');grid(58,122,344,122,'curve-axis');grid(58,y(0),344,y(0),'curve-zero');
  for(const value of [...new Set([high,low,0])])label(axisNumber(value),54,y(value)+3,'end');
- label('USDT',4,13);label(pointName(rows[0],true),rows.length===1?201:58,140,rows.length===1?'middle':'start');
- if(rows.length>1)label(pointName(rows.at(-1),true),344,140,'end');
- label('北京时间',201,158,'middle');
- for(let i=1;i<data.length;i++){
-  const prev=data[i-1],curr=data[i],a=x(i-1),b=x(i);
-  const piece=(x1,v1,x2,v2,sign)=>grid(x1,y(v1),x2,y(v2),sign>0?'curve-up':sign<0?'curve-down':'curve-flat');
-  if(prev*curr<0){const cross=a+(b-a)*(-prev)/(curr-prev);piece(a,prev,cross,0,prev);piece(cross,0,b,curr,curr);}
-  else piece(a,prev,b,curr,curr||prev);
+ label('USDT',4,13);label(axisTime(first),58,140);label(axisTime(last),344,140,'end');label('北京时间',201,158,'middle');
+ const tone=v=>v>0?'curve-up':v<0?'curve-down':'curve-flat';
+ let px=x(first),prev=0;
+ for(let i=0;i<rows.length;i++){
+  const next=x(rowsTime[i]),v=valuesNum[i];
+  grid(px,y(prev),next,y(prev),tone(prev));
+  if(prev*v<0){grid(next,y(prev),next,y(0),tone(prev));grid(next,y(0),next,y(v),tone(v));}
+  else grid(next,y(prev),next,y(v),tone(v||prev));
+  px=next;prev=v;
  }
- const selector=element('input');selector.type='range';selector.min=0;selector.max=String(rows.length-1);selector.step=1;
- selector.setAttribute('aria-label','选择累计盈亏数据点');selector.hidden=rows.length<2;
- const dot=node('circle',{r:4});
- const pick=i=>{i=Math.max(0,Math.min(rows.length-1,i));const v=data[i];selector.value=String(i);
-  dot.setAttribute('cx',x(i));dot.setAttribute('cy',y(v));dot.setAttribute('class',v>0?'curve-up':v<0?'curve-down':'curve-flat');
-  selected.textContent=pointName(rows[i])+' · '+money(rows[i][1]);
-  selector.setAttribute('aria-valuetext',selected.textContent);};
- selector.oninput=()=>pick(Number(selector.value));
- svg.onclick=e=>{const rect=svg.getBoundingClientRect();if(rect.width>0){const t=(e.clientX-rect.left)/rect.width*360;let best=0;for(let i=1;i<rows.length;i++)if(Math.abs(x(i)-t)<=Math.abs(x(best)-t))best=i;pick(best);}};
- pick(rows.length-1);wrap.append(svg,selector,selected);return wrap;
+ grid(px,y(prev),x(last),y(prev),tone(prev));
+ const guide=grid(px,23,px,122,'curve-guide'), dot=node('circle',{r:4});
+ let current=rows.length-1;
+ const pick=i=>{
+  current=Math.max(0,Math.min(rows.length-1,i));const v=valuesNum[current],pos=x(rowsTime[current]);
+  guide.setAttribute('x1',pos);guide.setAttribute('x2',pos);
+  dot.setAttribute('cx',pos);dot.setAttribute('cy',y(v));dot.setAttribute('class',tone(v));
+  selected.textContent=pointName(rows[current])+' · '+money(rows[current][1]);};
+ const pointer=e=>{
+  const pos=svg.getScreenCTM()?.inverse();if(!pos)return;
+  const t=new DOMPoint(e.clientX,e.clientY).matrixTransform(pos).x;
+  let best=0;for(let i=1;i<rows.length;i++)if(Math.abs(x(rowsTime[i])-t)<=Math.abs(x(rowsTime[best])-t))best=i;
+  if(best!==current)pick(best);
+ };
+ svg.onpointerdown=e=>{svg.setPointerCapture(e.pointerId);pointer(e);};
+ svg.onpointermove=e=>{if(svg.hasPointerCapture(e.pointerId))pointer(e);};
+ svg.onkeydown=e=>{
+  const next={ArrowLeft:current-1,ArrowRight:current+1,Home:0,End:rows.length-1}[e.key];
+  if(next!==undefined){e.preventDefault();pick(next);}
+ };
+ pick(current);wrap.append(svg,selected);
+ const details=element('details',undefined,'curve-details');details.append(element('summary','查看明细'));
+ details.ontoggle=()=>{if(details.open&&details.children.length===1){
+  const data=element('ol');for(const row of rows)data.append(element('li',pointName(row)+' · '+money(row[1])));details.append(data);
+ }};wrap.append(details);return wrap;
 }
-function chart(title, entries, trend=false, limit=24){
+function chart(title, entries, trend=false, limit=24, range){
+ if(trend)return card(title,spark(entries,range));
  const result=element('div',undefined,'dash-chart'), selected=element('p','点击图表项目查看金额和数量。','trade-detail-hint');
  selected.setAttribute('aria-live','polite');
- if(trend)result.append(spark(entries));
  const bars=element('div',undefined,'dash-bars');
  const window=entries.slice(-limit), cap=window.reduce((a,x)=>Math.max(a,Math.abs(Number(x[1]))||0),1e-12);
  for(const row of window){
@@ -103,7 +120,7 @@ function homePerformance(){
  for(const b of by('home-period').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.period===period));
  if(!v){n.replaceChildren(element('p','导入或恢复数据库后即可查看。','trade-detail-hint'));return;}
  n.replaceChildren(element('p','普通完整交易 · 不含资金费 · 按北京时间平仓日期','trade-detail-hint'),
-   list([['净盈亏',money(v.net)],['完整交易',fmt(v.count)],['胜率',percent(v.winRate)],['手续费',money(v.fee)]]),spark(rowsOfCurve(v.curve)));
+   list([['净盈亏',money(v.net)],['完整交易',fmt(v.count)],['胜率',percent(v.winRate)],['手续费',money(v.fee)]]),spark(rowsOfCurve(v.curve),v.curveRange));
 }
 by('home-period').onclick=e=>{if(e.target.dataset.period){period=e.target.dataset.period;saveUI('homePeriod',period);homePerformance();}};
 async function refreshHome(){
@@ -138,7 +155,7 @@ async function refreshStats(){
   const gran=element('select');gran.setAttribute('aria-label','盈亏分组');
   for(const [id,title] of Object.entries({day:'按日',week:'按周',month:'按月'}))gran.append(new Option(title,id));
   gran.value=statsGranularity;gran.onchange=()=>{statsGranularity=gran.value;void refreshStats();};candle.insertBefore(gran,candle.children[1]);
-  n.replaceChildren(summary,k,chart('累计净盈亏（非账户权益）',rowsOfCurve(g.curve),true,10),candle,
+  n.replaceChildren(summary,k,chart('累计净盈亏（非账户权益）',rowsOfCurve(g.curve),true,10,g.curveRange),candle,
     chart('盈亏交易分布',[['盈利',r.wins,r.wins],['亏损',r.losses,r.losses],['保本',r.even,r.even]]),
     chart('品种对比',g.instruments),chart('多空对比',g.directions),chart('交易类别',r.classes),chart('持仓时长与表现',r.duration));
  }catch{if(seq===tick)n.replaceChildren(card('无法读取统计',element('p','请确认本机数据库可用后再试。')));}

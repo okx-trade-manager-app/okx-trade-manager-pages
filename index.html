@@ -28,7 +28,7 @@
         <section class="card dash-card"><h2>交易表现</h2>
           <div id="home-period" class="dash-controls" role="group" aria-label="交易表现期间">
             <button data-period="today">今日</button><button data-period="last7">近 7 日</button>
-            <button data-period="month">本月</button><button data-period="all" aria-pressed="true">累计</button>
+            <button data-period="last30">近 30 天</button><button data-period="last180">近半年</button><button data-period="last365">近一年</button><button data-period="month">本月</button><button data-period="all" aria-pressed="true">累计</button>
           </div>
           <p id="home-database-status" class="trade-detail-hint">正在检查手机本地数据库</p>
           <div id="home-performance"></div><a href="#stats">查看交易统计</a>
@@ -97,7 +97,7 @@
         <label>时间<select name="period">
           <option value="all">全部历史</option><option value="today">今日</option><option value="week">本周</option>
           <option value="month">本月</option><option value="year">本年</option><option value="last7">最近 7 日</option>
-          <option value="last30">最近 30 日</option><option value="custom">自定义日期</option>
+          <option value="last30">近 30 天</option><option value="last180">近半年（180 天）</option><option value="last365">近一年（365 天）</option><option value="custom">自定义日期</option>
         </select></label>
         <label class="stats-custom" hidden>开始日期<input name="start" type="date"></label>
         <label class="stats-custom" hidden>结束日期<input name="end" type="date"></label>
@@ -141,7 +141,7 @@
           <h2>OKX 只读连接</h2>
           <dl><div><dt>连接状态</dt><dd id="okx-status">未连接</dd></div>
           <div><dt>最近成功同步（北京时间）</dt><dd id="okx-last">尚无</dd></div>
-          <div><dt>自动同步</dt><dd id="okx-auto">未启用</dd></div></dl>
+          </dl>
           <button type="button" class="trade-control" id="okx-incremental" hidden>立即同步</button>
           <details id="okx-manage"><summary>连接管理</summary>
           <p class="trade-detail-hint">使用 OKX Global 专用只读密钥。本应用不会下单或撤单。</p>
@@ -164,48 +164,47 @@
         </div>
         <div class="card settings-card">
           <h2>数据管理</h2>
-          <dl>
-            <div><dt>数据库状态</dt><dd id="database-status" role="status">正在检查</dd></div>
-          </dl>
-          <dl id="database-details" hidden>
+          <p id="database-status" role="status">正在检查数据</p>
+          <dl id="database-details" class="data-overview" hidden>
             <div><dt>普通交易</dt><dd data-db-field="cycles"></dd></div>
             <div><dt>策略交易</dt><dd data-db-field="strategies"></dd></div>
             <div><dt>已保存复盘</dt><dd data-db-field="reviews"></dd></div>
           </dl>
-          <details id="database-technical" hidden><summary>数据库详情</summary><dl>
-            <div><dt>数据库版本</dt><dd data-db-field="version"></dd></div>
+          <div class="data-actions">
+          <button id="database-export" type="button" class="data-action" disabled><span aria-hidden="true">↓</span>导出数据备份</button>
+          <p id="backup-status" role="status" class="trade-detail-hint"></p>
+          <details class="database-import"><summary class="data-action"><span aria-hidden="true">↑</span>导入与恢复</summary>
+            <div id="database-import-initial">
+              <label for="database-file">首次导入历史数据库，或恢复完整备份</label>
+              <p id="database-file-hint" class="trade-detail-hint">从手机文件选择 SQLite 数据库。</p>
+            </div>
+            <div id="database-import-existing" hidden>
+              <details id="database-restore"><summary>从完整备份恢复</summary>
+                <label for="database-file">选择完整数据库备份</label>
+                <p id="database-restore-hint" class="trade-detail-hint">缺少现有交易、复盘或标签的旧备份不会覆盖数据。</p>
+              </details>
+            </div>
+            <input type="file" id="database-file" accept=".sqlite,.db" aria-describedby="database-file-hint" disabled>
+            <button type="button" class="trade-control" id="okx-restore-sync" hidden>恢复到最近一次同步前</button>
+            <p id="okx-restore-status" class="trade-detail-hint" role="status"></p>
+            <p id="database-result" role="status"></p>
+          </details>
+          <details id="database-technical" hidden><summary class="data-action"><span aria-hidden="true">ⓘ</span>数据详情</summary><dl>
+            <div><dt>数据格式</dt><dd data-db-field="format"></dd></div>
             <div><dt>原始成交</dt><dd data-db-field="fills"></dd></div>
             <div><dt>资金账单</dt><dd data-db-field="bills"></dd></div>
+            <div><dt>本机成交记录时间范围（北京时间）</dt><dd data-db-field="coverage"></dd></div>
           </dl></details>
-          <button id="database-export" type="button" class="trade-control" disabled>导出完整 SQLite 备份</button>
-          <button type="button" class="trade-control" id="okx-restore-sync" hidden>恢复到最近一次同步前</button>
-          <p id="okx-restore-status" class="trade-detail-hint" role="status"></p>
-          <p id="backup-status" role="status" class="trade-detail-hint"></p>
-          <p class="trade-detail-hint">备份包含交易和复盘，不含 API 密钥。请妥善保管文件。</p>
-          <div class="database-import">
-            <div id="database-import-initial">
-                <label for="database-file">首次导入历史数据库</label>
-                <p id="database-file-hint">请选择你保存的历史 SQLite 文件。数据只保存在这台设备。</p>
-              </div>
-              <div id="database-import-existing" hidden>
-                <details id="database-restore"><summary>从完整备份恢复</summary>
-                  <label for="database-file">选择完整数据库备份</label>
-                  <p id="database-restore-hint">仅用于整库恢复。仅接受含当前交易、复盘和标签的备份；不会用较旧的备份覆盖较新的数据。</p>
-                </details>
-              </div>
-            <input type="file" id="database-file" accept=".sqlite,.db" aria-describedby="database-file-hint" disabled>
-            <p id="database-result" role="status"></p>
           </div>
         </div>
         <div class="card settings-card">
           <h2 class="about-title"><img src="./icons/icon-192.png" width="28" height="28" alt="">关于软件</h2>
           <dl>
-            <div><dt>应用名称</dt><dd>OKX Trade Manager</dd></div>
-            <div><dt>当前版本</dt><dd id="running-version">P0-09G 候选版</dd></div>
+
+            <div><dt>当前版本</dt><dd id="running-version">V1.0 RC1</dd></div>
 
           </dl>
           <button class="trade-control" id="check-update" type="button" hidden>检查更新</button>
-          <details><summary>离线状态</summary><p id="offline-status" role="status">应用外壳尚未完成缓存</p></details>
           <p id="update-status" role="status" class="trade-detail-hint"></p>
         </div>
       </div>

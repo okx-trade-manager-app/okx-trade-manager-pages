@@ -1,4 +1,5 @@
 import { requestDatabase } from './db-client.js';
+import { localTime } from './trade-display.js';
 
 const input = document.querySelector('#database-file');
 const initialImport = document.querySelector('#database-import-initial');
@@ -23,13 +24,14 @@ function renderSummary(value) {
   input.setAttribute('aria-describedby', value ? 'database-restore-hint' : 'database-file-hint');
   if (!value) restore.open = false;
   exportButton.disabled = !value;
-  status.textContent = value ? '已就绪' : '未导入';
-  homeStatus.textContent = value ? '手机本地数据库已就绪' : '手机本地数据库未导入';
+  status.hidden=!!value;
+  status.textContent = value ? '' : '尚未导入数据';
+  homeStatus.textContent = value ? '' : '尚未导入交易数据';
   details.hidden = !value;
   document.querySelector('#database-technical').hidden=!value;
   for (const field of document.querySelectorAll('[data-db-field]')) {
     const name = field.dataset.dbField;
-    field.textContent = value ? (name === 'version' ? 'V' + value.version : String(value[name])) : '';
+    field.textContent = value ? (name==='format'?'V1.0':name==='coverage'?(value.firstFill==null?'—':localTime(value.firstFill)+' 至 '+localTime(value.lastFill)):Number(value[name]).toLocaleString('zh-CN')) : '';
   }
 }
 
@@ -41,7 +43,8 @@ async function refreshDatabase() {
     renderSummary(await requestDatabase('status'));
     input.disabled = false;
   } catch (error) {
-    status.textContent = '无法读取';
+    status.hidden=false;
+    status.textContent = '无法读取本机数据';
     homeStatus.textContent = '手机本地数据库无法读取';
     details.hidden = true;
     result.textContent = error.message;
@@ -55,15 +58,13 @@ exportButton.addEventListener('click', async () => {
   busy=true; input.disabled=exportButton.disabled=true;
   backupStatus.textContent='正在生成本机快照…';
   try{
-    const {bytes,at,counts}=await requestDatabase('backup');
+    const {bytes,at}=await requestDatabase('backup');
     const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.sqlite3'}));
     const item=document.createElement('a');
-    const date=new Date(at).toISOString().replace(/[:.]/g,'-');
-    item.href=url; item.download='okx-trade-manager-backup-'+date+'.sqlite';
+    const date=new Date(at+8*3600000).toISOString();
+    item.href=url; item.download='OKX-Trade-Manager_Backup_V1.0_'+date.slice(0,10)+'_'+date.slice(11,16).replace(':','')+'.sqlite';
     document.body.append(item);item.click();item.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
-    backupStatus.textContent='备份已生成（'+new Date(at).toLocaleString('zh-CN')+'，'+
-      bytes.byteLength.toLocaleString('zh-CN')+' 字节，V'+counts.version+'）：订单 '+counts.orders+'、策略委托 '+counts.algos+
-      '、成交 '+counts.fills+'、账单 '+counts.bills+'、完整周期 '+counts.cycles+'、研究证据 '+counts.evidence+'、复盘 '+counts.reviews+'、标签 '+counts.tags+'。请在下载中检查。';
+    backupStatus.textContent='备份已生成，请在下载中查看。包含交易、复盘和标签，不含 API 凭据，请妥善保管。';
   }catch{backupStatus.textContent='备份未生成，原数据库不受影响。';}
   finally{busy=false;input.disabled=exportButton.disabled=false;}
 });

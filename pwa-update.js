@@ -2,12 +2,11 @@ import { reviewBusy } from './review-ui.js';
 import { databaseBusy } from './database.js';
 import { syncBusy } from './okx-settings.js';
 const byId=id=>document.getElementById(id);
-const offline=byId('offline-status'), check=byId('check-update'), state=byId('update-status');
+const check=byId('check-update'), state=byId('update-status');
 const banner=byId('pwa-update'), apply=byId('apply-update'), feedback=byId('apply-update-status');
 const service=navigator.serviceWorker;
 let registration, applying=false, reloaded=false, dismissed, watchedWaiting, failedInstall=false;
 function refresh() {
-  if (service?.controller) offline.textContent='应用外壳可离线打开';
   const waiting=service?.controller && registration?.waiting;
   banner.hidden=waiting?.state!=='installed' || waiting===dismissed;
   if (waiting && watchedWaiting!==waiting) {
@@ -37,8 +36,8 @@ if (service) {
     };
     reg.addEventListener('updatefound',track);
     track(); refresh();
-  }).catch(()=>{offline.textContent='离线缓存未能启用';});
-} else offline.textContent='当前浏览器不支持离线缓存';
+  }).catch(()=>{state.textContent='未能启用离线缓存，请在线重开后再试。';});
+}
 byId('dismiss-update').onclick=()=>{ if (!applying) { dismissed=registration?.waiting; refresh(); } };
 check.onclick=async()=>{
   if(!registration || applying) return;

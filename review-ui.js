@@ -43,9 +43,18 @@ export function reviewEditor(id){
    loaded=true;
    const editor=element('form',undefined,'review-fields');
    const status=element('p');status.setAttribute('role','status');
-   const quick=element('label','执行评价（可选）'),grade=element('select');grade.name='evaluation';
-   options(grade,[['','不评价'],...Object.entries(evaluation)]);grade.value=data.review.body.evaluation??'';
-   quick.append(grade);editor.append(quick);
+   const quick=element('fieldset',undefined,'review-quick');quick.append(element('legend','执行评价（可选）'));
+   const grade=element('input');grade.type='hidden';grade.name='evaluation';grade.value=data.review.body.evaluation??'';
+   const grades=element('div',undefined,'review-chips');
+   const toggle=(b,on)=>b.setAttribute('aria-pressed',String(on));
+   for(const [value,label] of Object.entries(evaluation)){
+    const b=button(label,()=>{
+     grade.value=grade.value===value?'':value;
+     for(const n of grades.children)toggle(n,n.dataset.value===grade.value);
+     dirtyEditors.add(panel);
+    });b.dataset.value=value;toggle(b,grade.value===value);grades.append(b);
+   }
+   quick.append(grades,grade);editor.append(quick);
    const memo=element('label','经验与改进（选填）'),summaryText=element('textarea');
    summaryText.name='summary';summaryText.value=data.review.body.summary??'';summaryText.rows=2;summaryText.maxLength=4000;memo.append(summaryText);
    const details=element('details',undefined,'review-long');
@@ -59,13 +68,27 @@ export function reviewEditor(id){
     const wrap=element('label',label), input=element('textarea');
     input.name=key;input.rows=2;input.maxLength=4000;input.value=data.review.body[key]??'';wrap.append(input);details.append(wrap);
    }
-   const tags=element('fieldset');tags.append(element('legend','标签 · 最近使用优先'));
+   const tags=element('fieldset',undefined,'review-quick');tags.append(element('legend','标签'));
    const names=new Map(data.categories.map(c=>[c.id,c.name]));
-   const addTag=(t,checked)=>{
-    const l=element('label'),i=element('input');i.type='checkbox';i.name='tag';i.value=t.id;i.checked=checked;
-    l.append(i,document.createTextNode(t.name+(names.has(t.category)?' · '+names.get(t.category):'')));tags.append(l);
+   const groups=new Map(),selectedTags=new Set(data.review.tags);
+   const chip=(t)=>{const b=button(t.name,()=>{
+     if(selectedTags.has(t.id))selectedTags.delete(t.id);else selectedTags.add(t.id);
+     for(const n of tags.querySelectorAll('button[data-tag]'))toggle(n,selectedTags.has(n.dataset.tag));
+     dirtyEditors.add(panel);
+   });b.dataset.tag=t.id;toggle(b,selectedTags.has(t.id));return b;};
+   const addTag=(t,checked=false)=>{
+    if(checked)selectedTags.add(t.id);
+    const name=names.get(t.category)??'未分类';
+    if(!groups.has(name)){
+     const group=element('div',undefined,'review-chips');group.setAttribute('role','group');group.setAttribute('aria-label',name);
+     tags.append(element('p',name,'review-tag-heading'),group);groups.set(name,group);
+    }
+    groups.get(name).append(chip(t));
    };
-   for(const t of data.tags)addTag(t,data.review.tags.includes(t.id));
+   const recent=data.tags.filter(t=>t.used>0).slice(0,6);
+   if(recent.length){const group=element('div',undefined,'review-chips');group.setAttribute('role','group');group.setAttribute('aria-label','最近使用');
+    tags.append(element('p','最近使用','review-tag-heading'),group);for(const t of recent)group.append(chip(t));}
+   for(const t of data.tags)addTag(t);
    const add=element('details',undefined,'review-quick-tag');add.append(element('summary','新建标签'));
    const input=element('input');input.maxLength=36;input.placeholder='标签名称';input.setAttribute('aria-label','快速新增标签名称');
    input.onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
@@ -91,7 +114,7 @@ export function reviewEditor(id){
     try{
      save.disabled=remove.disabled=true;
      const values=new FormData(editor);
-     await safeMutation({action:'save',id,body:Object.fromEntries([...Object.keys(fields),'summary','evaluation'].map(k=>[k,values.get(k)])),tags:values.getAll('tag')});
+     await safeMutation({action:'save',id,body:Object.fromEntries([...Object.keys(fields),'summary','evaluation'].map(k=>[k,values.get(k)])),tags:[...selectedTags]});
      dirtyEditors.delete(panel);status.textContent='复盘已保存到本机。';remove.hidden=false;changed();
     }catch(e){status.textContent=e.message;}finally{save.disabled=remove.disabled=false;}
    };

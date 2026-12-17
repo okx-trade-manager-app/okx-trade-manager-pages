@@ -1,6 +1,6 @@
 import initSQLite from './vendor/sqlite/sqlite3.mjs';
 import {loadEvidence,strategyEvidence} from './history-evidence.mjs';
-import { changeReview, reviewGet, reviewList, reviewCount } from './reviews.mjs';
+import { changeReview, reviewGet, reviewList, reviewCount, initReviewPresets } from './reviews.mjs';
 import { backupSuperset, reviewSuperset } from './backup-guard.mjs';
 import { queryStats } from './trade-stats.mjs';
 import { queryTradeDetail, queryTradeHistory } from './trade-history.mjs';
@@ -31,6 +31,8 @@ function getSummary(db) {
     (SELECT COUNT(*) FROM trade_cycles
       WHERE superseded_at_ms IS NULL AND status = 'zero-candidate') AS cycles,
     (SELECT COUNT(*) FROM fills) AS fills,
+    (SELECT MIN(filled_at_ms) FROM fills) AS firstFill,
+    (SELECT MAX(filled_at_ms) FROM fills) AS lastFill,
     (SELECT COUNT(*) FROM bills) AS bills,
     (SELECT COUNT(*) FROM trade_reviews) AS reviews`);
   return {...summary,reviews:reviewCount(db),strategies:strategyEvidence(db,loadEvidence(db)).items.length};
@@ -51,7 +53,7 @@ function readStored(read, mode = 'w') {
 function validateSource(db) {
   db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;');
   const tables = new Set(db.selectValues("SELECT name FROM pragma_table_list WHERE schema='main' AND type='table'"));
-  if (!tables.has('schema_migrations')) throw new DatabaseError('请选择 OKX Trade Manager 的 V4 数据库。');
+  if (!tables.has('schema_migrations')) throw new DatabaseError('请选择兼容的 OKX Trade Manager 数据库。');
   const history = db.selectObjects('SELECT version, name FROM schema_migrations ORDER BY version');
   if (history.length !== migrations.length ||
       history.some(({ version, name }, index) => version !== index + 1 || name !== migrations[index])) {
@@ -204,8 +206,15 @@ self.addEventListener('message', async ({ data: { id, type, file, replace, filte
             throw new DatabaseError(reasons[e.message]??(type==='sync-commit'?'本次同步未提交，原历史库保留。':'无法读取手机本地数据库。'));
           }
         }
-        if (type==='review-get') return readStored(db=>reviewGet(db,cycleId),'r');
-        if (type==='review-list') return readStored(db=>reviewList(db,filters),'r');
+        if(type==='review-get'||type==='review-list'){
+          if(!pool.getFileNames().includes(filename))return null;
+          const target=new pool.OpfsSAHPoolDb(filename,'w');
+          try{
+            target.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;');
+            initReviewPresets(target);
+            return type==='review-get'?reviewGet(target,cycleId):reviewList(target,filters);
+          }finally{target.close();}
+        }
         if (type==='review-change') {
           if(!pool.getFileNames().includes(filename))throw new DatabaseError('请先导入历史数据库。');
           const target=new pool.OpfsSAHPoolDb(filename,'w');

@@ -35,8 +35,12 @@ if (!location.hash && pages.some(p=>p.dataset.page===initialUI.page)) {
   history.replaceState(history.state,'','#'+initialUI.page);
 }
 let pagePositions={ ...initialUI.pagePositions };
-let settingsOpen=initialUI.settingsOpen===true;
-const restorePanel=document.querySelector('#database-restore');
+const settingsDetails={
+ 'restore':document.querySelector('#database-restore'),
+ 'imports':document.querySelector('details.database-import'),
+ 'data':document.querySelector('#database-technical'),
+ 'connection':document.querySelector('#okx-manage'),
+};
 const route=()=>pages.find(el=>!el.hidden)?.dataset.page ?? 'home';
 function remember() {
   const name=route();
@@ -58,11 +62,10 @@ window.addEventListener('hashchange', () => {
 });
 window.addEventListener('pagehide', remember);
 window.addEventListener('okx-before-update',remember);
-if(settingsOpen) restorePanel.open=true;
-restorePanel.addEventListener('toggle',()=>{saveUI('settingsOpen',restorePanel.open);});
-
-
-
+for(const [name,panel] of Object.entries(settingsDetails)){
+ if(initialUI.settingsSections?.[name]||(name==='restore'&&initialUI.settingsOpen===true))panel.open=true;
+ panel.addEventListener('toggle',()=>saveUI('settingsSections',Object.fromEntries(Object.entries(settingsDetails).map(([key,n])=>[key,n.open]))));
+}
 const editable=node=>node instanceof Element&&node.closest('input,textarea,select,[contenteditable="true"]');
 document.addEventListener('contextmenu',e=>{if(!editable(e.target))e.preventDefault();});
 let pull=null,refreshing=false,statusTimer;

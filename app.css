@@ -551,3 +551,26 @@ body {overscroll-behavior-y:none;user-select:none;-webkit-user-select:none;-webk
 html{overscroll-behavior-y:none}
 
 html,.trade-detail-body{overflow-anchor:none}
+
+/* RC1: compact data controls and direct chart/review gestures. */
+.data-overview {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 14px;}
+.settings-card .data-overview > div {display:flex;flex-direction:column;gap:4px;align-items:center;text-align:center;border:0;border-radius:12px;background:#f2f6fc;padding:9px 4px;}
+.settings-card .data-overview dt {font-size:.78rem;}
+.settings-card .data-overview dd {margin:0;font-size:1.14rem;}
+.data-actions {display:grid;gap:2px;}
+.data-actions > p:empty {display:none;}
+.data-actions .database-import {margin:0;}
+.data-action {display:flex;align-items:center;gap:9px;box-sizing:border-box;min-height:44px;width:100%;background:transparent;border:0;border-radius:8px;color:inherit;text-align:left;font:inherit;padding:8px;}
+.data-action:hover {background:#eef4ff;}
+.data-action span {color:#315a9c;min-width:1.1em;text-align:center;}
+.data-actions details > :not(summary) {margin-inline:8px;}
+.review-fields .review-quick {min-width:0;}
+.review-chips {display:flex;flex-wrap:wrap;gap:6px;}
+.review-chips button[aria-pressed=true] {background:#e7efff;border-color:#537dba;color:#103b7d;font-weight:650;}
+.review-tag-heading {font-size:.85rem;margin:8px 0 4px;}
+.dash-curve {touch-action:pan-y;}
+.curve-guide {stroke:#64748b;stroke-dasharray:3 3;pointer-events:none;}
+.curve-selection {min-height:1.4em;}
+.curve-details ol {max-height:16rem;overflow:auto;padding-inline-start:1.7rem;}
+
+.data-overview[hidden] {display:none;}

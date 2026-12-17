@@ -8,7 +8,7 @@ export const localDay=ms=>new Date(ms+CN).toISOString().slice(0,10);
 export function dateRange(period, now=Date.now(), start='', end=''){
  const today=localDay(now), t=Date.parse(today+'T00:00:00Z'), dow=(new Date(t).getUTCDay()+6)%7;
  const from={today:today,week:localDay(t-dow*DAY),month:today.slice(0,7)+'-01',year:today.slice(0,4)+'-01',
-  last7:localDay(t-6*DAY),last30:localDay(t-29*DAY)};
+  last7:localDay(t-6*DAY),last30:localDay(t-29*DAY),last180:localDay(t-179*DAY),last365:localDay(t-364*DAY)};
  if(period==='custom'){
    const valid=s=>!s||(/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s);
    if(!valid(start)||!valid(end)||(start&&end&&start>end))throw Error('bad-date-range');
@@ -71,6 +71,7 @@ function grouped(rows, date='closedAt'){
  const dated=rows.filter(r=>Number.isSafeInteger(r[date])).sort((a,b)=>a[date]-b[date]);
  return Object.fromEntries([['day',s=>s],['week',weekOf],['month',s=>s.slice(0,7)]].map(([kind,key])=>[kind,breakdown(dated,r=>key(localDay(r[date])))]));
 }
+function chartRange(start,end){return [start?Date.parse(start+'T00:00:00+08:00'):null,end?Date.parse(end+'T23:59:59.999+08:00'):null];}
 function rawLedger(db, match, start,end,direction){
  const exclusions=db.selectObject("SELECT 1 FROM sqlite_schema WHERE name='historical_reconciliation_evidence'")?
   "AND NOT EXISTS(SELECT 1 FROM historical_reconciliation_evidence e WHERE e.inst_id=f.inst_id AND e.trade_id=f.trade_id AND e.status='verified_non_execution_liquidation_penalty_marker')":"";
@@ -83,7 +84,7 @@ function rawLedger(db, match, start,end,direction){
  const rows=[...fills,...funds].sort((a,b)=>(a.closedAt??Infinity)-(b.closedAt??Infinity));
  const history=calc(rows);
  return {pnl:sum(fills.map(r=>r.pnl)),fee:sum(fills.map(r=>r.fee)),funding:sum(funds.map(r=>r.net)),net:sum(rows.map(r=>r.net)),
-  funds:funds.length,fills:fills.length,notClassified,curve:history.curve,draw:history.draw,periods:grouped(rows),
+  funds:funds.length,fills:fills.length,notClassified,curve:history.curve,curveRange:chartRange(start,end),draw:history.draw,periods:grouped(rows),
   instruments:breakdown(rows,r=>r.instId), directions:breakdown(rows,r=>r.posSide??'unknown')};
 }
 export function queryStats(db,{period='all',start='',end='',instrument='',direction='',mode='ordinary',now=Date.now(),home=false}={}){
@@ -96,13 +97,13 @@ export function queryStats(db,{period='all',start='',end='',instrument='',direct
   const k=calc(rows),dates=rows.map(r=>r.closedAt).filter(Number.isSafeInteger).sort((x,y)=>x-y);
   const lo=a|| (dates.length?localDay(dates[0]):null),hi=b||(dates.length?localDay(dates.at(-1)):null);
   k.frequency=dates.length&&lo&&hi?ratio(rows.length,1+(Date.parse(hi)-Date.parse(lo))/DAY):null;
-  return {...k, ...(details?{periods:grouped(rows), instruments:breakdown(rows,r=>r.instId),
+  return {...k,curveRange:chartRange(a,b), ...(details?{periods:grouped(rows), instruments:breakdown(rows,r=>r.instId),
    directions:breakdown(rows,r=>r.posSide??'unknown'),classes:breakdown(rows,r=>r.kind), duration:breakdown(rows,r=>{
     if(!Number.isSafeInteger(r.closedAt)||!Number.isSafeInteger(r.openedAt))return '未知';
     const mins=(r.closedAt-r.openedAt)/60000;
     return mins<15?'不足 15 分钟':mins<60?'15–60 分钟':mins<240?'1–4 小时':'4 小时及以上';
    }), ledger:mode==='ledger'?rawLedger(db,match,a,b,direction):null}:{} )};
  }
- return home?Object.fromEntries(['today','last7','month','all'].map(p=>[p,build(dateRange(p,now),false)])):
+ return home?Object.fromEntries(['today','last7','last30','last180','last365','month','all'].map(p=>[p,build(dateRange(p,now),false)])):
    build(dateRange(period,now,start,end));
 }

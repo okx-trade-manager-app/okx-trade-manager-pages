@@ -39,13 +39,16 @@ export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=
   finally {raw.fill(0);}
   let offset=0,uid=null,last=0;
   const rootAbort=new AbortController();
+  let deadline;
   async function request(path,signed, stage="business"){
     let attempts=0;
     for(;;){
       if(rootAbort.signal.aborted)throw new ReadError('locked');
+      if(deadline?.aborted)throw new ReadError('timeout');
       if(globalThis.navigator?.onLine===false)throw new ReadError('offline');
       if(last)await wait(Math.max(0,275-(now()-last)));
       if(rootAbort.signal.aborted)throw new ReadError('locked');
+      if(deadline?.aborted)throw new ReadError('timeout');
       const stamp=new Date(now()+offset).toISOString(),headers={};
       if(signed){
         if(!h)throw new ReadError('locked');
@@ -54,28 +57,29 @@ export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=
           'OK-ACCESS-SIGN':btoa(String.fromCharCode(...new Uint8Array(mac)))});
       }
       if(rootAbort.signal.aborted)throw new ReadError('locked');
+      if(deadline?.aborted)throw new ReadError('timeout');
       const auth=stage!=="business";
       const t=AbortSignal.timeout(auth?authTimeout+(attempts?4000:0):readTimeout);
       let error, response;
       try{
         last=now();
         response=await fetcher(OKX+path,{method:'GET',headers,credentials:'omit',redirect:'error',cache:'no-store',
-          signal:AbortSignal.any([t,rootAbort.signal])});
+          signal:AbortSignal.any([t,rootAbort.signal,...(deadline?[deadline]:[])])});
         let payload;
         try{payload=await response.json();}catch{}
         if(rootAbort.signal.aborted) throw new ReadError('locked');
-        if(t.aborted)throw new ReadError('timeout');
+        if(t.aborted||deadline?.aborted)throw new ReadError('timeout');
         if(response.ok && payload?.code==='0' && Array.isArray(payload.data)) return payload.data;
         const retryHeader=response.headers.get('Retry-After');
         const retryAfter=retryHeader && /^\d+$/.test(retryHeader) ? Number(retryHeader)*1000 :
           retryHeader ? Math.max(0,Date.parse(retryHeader)-now())||0 : 0;
         error=safeError(response.status,payload?.code,retryAfter);
       }catch(e){
-        error=e instanceof ReadError?e:new ReadError(rootAbort.signal.aborted?'locked':t.aborted?'timeout':
+        error=e instanceof ReadError?e:new ReadError(rootAbort.signal.aborted?'locked':t.aborted||deadline?.aborted?'timeout':
           globalThis.navigator?.onLine===false?'offline':'network');
       }
       error.stage=stage;
-      if(attempts++ || !(auth?['rate','timeout','network','server']:['rate','server']).includes(error.key) || error.retryAfter>6000)throw error;
+      if(deadline?.aborted || attempts++ || !(auth?['rate','timeout','network','server']:['rate','server']).includes(error.key) || error.retryAfter>6000)throw error;
       await wait(Math.max(error.retryAfter,error.key==='rate'?1500:650));
     }
   }
@@ -111,5 +115,5 @@ export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=
     return request('/api/v5/'+routes[kind]+'?'+p,true);
   }
   const contractSpecs=()=>request('/api/v5/public/instruments?instType=SWAP',false);
-  return {authenticate,page,contractSpecs,close(){rootAbort.abort();h=null;uid=null;key=pass='';}};
+  return {authenticate,page,contractSpecs,get signal(){return deadline;},startDeadline(ms){deadline=AbortSignal.timeout(ms);},clearDeadline(){deadline=undefined;},close(){rootAbort.abort();h=null;uid=null;key=pass='';}};
 }

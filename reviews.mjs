@@ -87,6 +87,41 @@ function stamp(db){
   SELECT MAX(updated_at_ms) FROM phone_tag_changes UNION ALL SELECT MAX(updated_at_ms) FROM phone_tag_categories UNION ALL SELECT MAX(updated_at_ms) FROM trade_reviews)`)??0;
  return Math.max(Date.now(),last+1);
 }
+export const presetReviewKey='phone_review_presets_v1';
+const presets=[
+ ['执行表现',['按计划交易','及时止损','及时止盈','仓位合理','控制情绪']],
+ ['交易问题',['冲动开仓','追涨杀跌','过度加仓','扛单','提前平仓','频繁交易']],
+ ['交易策略',['趋势交易','突破交易','震荡交易','反转交易']],
+ ['心理状态',['冷静','急躁','贪婪','恐惧','报复性交易']],
+];
+export function initReviewPresets(db){
+ if(db.selectValue('SELECT value FROM app_settings WHERE key=?',[presetReviewKey]))return false;
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  init(db);
+  const existing=new Map(categories(db).map(c=>[c.name,c.id]));
+  const tags=new Set(tagRows(db).map(t=>t.name));
+  const now=stamp(db);
+  let nextCategory=db.selectValue('SELECT COALESCE(MAX(id),0)+1 FROM phone_tag_categories');
+  let nextTag=db.selectValue('SELECT MAX(id)+1 FROM (SELECT 0 id UNION ALL SELECT tag_id FROM tags UNION ALL SELECT tag_id FROM phone_tag_changes)');
+  for(const [name,labels] of presets){
+   let category=existing.get(name);
+   if(!category){
+    category=nextCategory++;
+    db.exec({sql:'INSERT INTO phone_tag_categories VALUES(?,?,0,?)',bind:[category,name,now]});
+   }
+   for(const label of labels)if(!tags.has(label)){
+    const id=nextTag++;tags.add(label);
+    db.exec({sql:"INSERT INTO tags(tag_id,name,kind) VALUES(?,?,'custom')",bind:[id,label]});
+    db.exec({sql:'INSERT INTO phone_tag_meta(tag_id,category) VALUES(?,?)',bind:[id,category]});
+    db.exec({sql:'INSERT INTO phone_tag_changes VALUES(?,0,?)',bind:[id,now]});
+   }
+  }
+  db.exec({sql:'INSERT INTO app_settings(key,value) VALUES(?,?)',bind:[presetReviewKey,'1']});
+  db.exec('COMMIT');return true;
+ }catch(e){db.exec('ROLLBACK');throw e;}
+}
+
 export function changeReview(db,{action,id,body={},rating,tags=[],name,category}){
  db.exec('BEGIN IMMEDIATE');
  try{

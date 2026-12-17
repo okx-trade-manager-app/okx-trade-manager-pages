@@ -1,7 +1,9 @@
 import {decimalText,parseDecimal} from './shared/decimal.mjs';
-// OKX Global public instruments, verified 2026-12-17 UTC. Do not
-// extrapolate this snapshot backwards to historical fills.
-const checked=Date.UTC(2026,11,16,16);
+// Historical linear USDT contracts: OKX Apr 25 2024 spec notice
+// and 2025–26 original export notional/(price × contracts): BTC 276/276,
+// ETH 1374/1374 usable notionals. Do not extrapolate before verified date.
+// https://www.okx.com/en-eu/help/okx-to-adjust-the-minimum-order-quantities-for-several-futures-24-04-19
+const checked=Date.UTC(2024,3,25,8);
 const publicSpecs={
  'BTC-USDT-SWAP':{value:'0.01',ccy:'BTC',multiplier:'1'},
  'ETH-USDT-SWAP':{value:'0.1',ccy:'ETH',multiplier:'1'},
