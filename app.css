@@ -478,3 +478,13 @@ body:has(.trade-detail[open]) { overflow: hidden; }
 
 .position-axis { opacity:.27; stroke-width:1; }
 .position-axis-label { fill:var(--muted); font-size:10px; }
+
+.okx-form {display:grid; gap:.6rem; border-top:1px solid var(--line); padding-top:.65rem}
+.okx-form[hidden] {display:none}
+.okx-form label:not(.okx-confirm){display:grid;gap:.25rem;font-size:.9rem}
+.okx-form input:not([type=checkbox]) {border:1px solid var(--line);border-radius:.55rem;min-height:44px;padding:.45rem .65rem;width:100%;font:inherit;}
+.okx-confirm {font-size:.85rem}
+.okx-actions {display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
+.okx-results details {border-top:1px solid var(--line);padding:.5rem 0}
+.okx-results summary {cursor:pointer;min-height:32px}
+.okx-results p,.okx-row {font-size:.88rem;overflow-wrap:anywhere;margin:.3rem 0}

@@ -1,12 +1,13 @@
 import initSQLite from './vendor/sqlite/sqlite3.mjs';
 import { queryTradeDetail, queryTradeHistory } from './trade-history.mjs';
+import { localSyncContext,stagePreview } from './sync-stage.mjs';
 
 const filename = '/okx-trade-manager.sqlite';
 const appPath = new URL('.', self.location.href).pathname;
 const directory = '/okx-trade-manager/' + encodeURIComponent(appPath);
 const migrations = ['initial', 'fills-bill-id', 'fill-details', 'trade-cycle-persistence'];
 const requiredTables = [
-  'schema_migrations', 'instrument_specs', 'orders', 'algo_orders', 'algo_order_links', 'fills', 'bills',
+  'schema_migrations', 'app_settings', 'instrument_specs', 'orders', 'algo_orders', 'algo_order_links', 'fills', 'bills',
   'trade_cycles', 'trade_cycle_fills', 'funding_allocations', 'trade_reviews', 'tags', 'trade_cycle_tags',
 ];
 
@@ -53,6 +54,10 @@ function validateSource(db) {
   }
   const integrity = db.selectValues('PRAGMA integrity_check(1)');
   if (integrity.length !== 1 || integrity[0] !== 'ok') throw new DatabaseError('数据库完整性检查未通过。');
+  // Some legacy fills deliberately retain an original order ID whose order export is missing.
+  // Allow that soft reference only; hard business links must pass before any replacement.
+  const broken=db.selectObjects('PRAGMA foreign_key_check').filter(row=>row.table!=='fills'||row.parent!=='orders');
+  if (broken.length) throw new DatabaseError('备份存在损坏的关键关联，未替换当前数据库。');
   getSummary(db);
 }
 
@@ -87,6 +92,7 @@ async function importFile(file, replace) {
     throw new DatabaseError('请选择 .sqlite 或 .db 文件。');
   }
 
+  if (file.size>128*1024*1024) throw new DatabaseError('本版仅支持最大 128 MB 的完整备份。');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const signature = new TextEncoder().encode('SQLite format 3\0');
   if (bytes.length < 512 || !signature.every((byte, index) => bytes[index] === byte)) {
@@ -118,7 +124,21 @@ async function importFile(file, replace) {
   }
 }
 
-self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId } }) => {
+function exportStored(){
+  const result=readStored(db=>{
+    const counts=db.selectObject("SELECT (SELECT COUNT(*) FROM orders) orders,(SELECT COUNT(*) FROM algo_orders) algos,(SELECT COUNT(*) FROM tags) tags");
+    const evidence=db.selectValue("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='historical_reconciliation_evidence'")?
+      db.selectValue("SELECT COUNT(*) FROM historical_reconciliation_evidence"):0;
+    const bytes=sqlite.capi.sqlite3_js_db_export(db.pointer);
+    if(!bytes.length)throw new DatabaseError('无法生成完整备份。');
+    return {bytes,at:Date.now(),counts:{...getSummary(db),...counts,evidence}};
+  }, 'r');
+  if(!result)throw new DatabaseError('还未导入数据库。');
+  return result;
+}
+function adapter(db){return {prepare:sql=>({get:(...args)=>db.selectObject(sql,args),
+  all:(...args)=>db.selectObjects(sql,args),run:(...args)=>db.exec({sql,bind:args})}),exec:sql=>db.exec(sql)};}
+self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId, uid, preview } }) => {
   try {
     if (type === 'trade-detail' && (typeof cycleId !== 'string' || (!/^BTC-[A-Z]$/.test(cycleId) &&
         (!/^[1-9]\d{0,18}$/.test(cycleId) || BigInt(cycleId) > 9223372036854775807n)))) {
@@ -133,6 +153,23 @@ self.addEventListener('message', async ({ data: { id, type, file, replace, filte
       if (pool.isPaused()) await pool.unpauseVfs();
       try {
         if (type === 'import') return await importFile(file, replace);
+        if (type === 'backup') return exportStored();
+        if (type === 'sync-context' || type === 'stage-preview') {
+          if (typeof uid!=='string'||!/^\d{1,30}$/.test(uid)) throw new DatabaseError('账户无法核对。');
+          try {
+            const value=readStored(db=>{
+              if(type==='sync-context')return localSyncContext(adapter(db),uid);
+              const stage=new sqlite.oo1.DB(':memory:');
+              try {return stagePreview(adapter(db),adapter(stage),{...preview,uid});}
+              finally{stage.close();}
+            }, 'r');
+            if (!value)throw new DatabaseError('请先导入本机历史库，再生成增量预览。');
+            return value;
+          }catch(e){
+            if(e?.message==='account-mismatch')throw new DatabaseError('当前 OKX 账户与本机历史库不一致；未生成预览。');
+            throw e;
+          }
+        }
         if (type === 'trades') return readStored(db => queryTradeHistory(db, filters), 'r');
         if (type === 'trade-detail') return readStored(db => queryTradeDetail(db, cycleId), 'r');
         return readStored(getSummary);
@@ -140,7 +177,7 @@ self.addEventListener('message', async ({ data: { id, type, file, replace, filte
         pool.pauseVfs();
       }
     });
-    self.postMessage({ id, summary });
+    self.postMessage({ id, summary },type==='backup'&&summary?.bytes?[summary.bytes.buffer]:[]);
   } catch (error) {
     const message = error instanceof DatabaseError ? error.message :
       type === 'import' ? '导入失败。请检查设备可用空间和所选文件后重试。' : '无法读取手机本地数据库。';

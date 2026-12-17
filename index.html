@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://openapi.okx.com; worker-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="theme-color" content="#f4f7fb">
   <title>OKX Trade Manager</title>
   <link rel="manifest" href="./manifest.webmanifest">
@@ -112,7 +113,7 @@
           <h2 class="about-title"><img src="./icons/icon-192.png" width="28" height="28" alt="">应用信息</h2>
           <dl>
             <div><dt>应用名称</dt><dd>OKX Trade Manager</dd></div>
-            <div><dt>测试版本</dt><dd id="running-version">P0-09C-R2</dd></div>
+            <div><dt>测试版本</dt><dd id="running-version">P0-09C-R3</dd></div>
             <div><dt>离线状态</dt><dd id="offline-status" role="status">应用外壳尚未完成缓存</dd></div>
           </dl>
           <button class="trade-control" id="check-update" type="button" hidden>检查更新</button>
@@ -130,6 +131,9 @@
             <div><dt>资金账单</dt><dd data-db-field="bills"></dd></div>
             <div><dt>已保存复盘</dt><dd data-db-field="reviews"></dd></div>
           </dl>
+          <button id="database-export" type="button" class="trade-control" disabled>导出完整 SQLite 备份</button>
+          <p id="backup-status" role="status" class="trade-detail-hint"></p>
+          <p class="trade-detail-hint">备份含个人交易与复盘，不含 API 密钥。文件可经 USB、微信或 QQ 传输，应用不会自动上传。注意保管到达文件。</p>
           <div class="database-import">
             <div id="database-import-initial">
                 <label for="database-file">首次导入历史数据库</label>
@@ -145,6 +149,38 @@
             <input type="file" id="database-file" accept=".sqlite,.db" aria-describedby="database-file-hint" disabled>
             <p id="database-result" role="status"></p>
           </div>
+        </div>
+        <div class="card settings-card" id="okx-connection">
+          <h2>OKX 只读连接</h2>
+          <p class="trade-detail-hint">仅连接 OKX Global。请用本应用专用、权限仅为 Read 的密钥。不下单、不撤单、不向历史库写入。</p>
+          <dl><div><dt>连接状态</dt><dd id="okx-status">未连接</dd></div>
+          <div><dt>最近成功读取（北京时间）</dt><dd id="okx-last">尚无</dd></div></dl>
+          <div class="okx-actions">
+            <button type="button" id="okx-edit" class="trade-control">配置专用只读密钥</button>
+            <button type="button" id="okx-lock" class="trade-control" hidden>锁定连接</button>
+            <button type="button" id="okx-remove" class="trade-control" hidden>解除并清除本机密钥</button>
+          </div>
+          <form id="okx-connect-form" class="okx-form" autocomplete="off" hidden>
+            <label>API Key<input id="okx-key" type="password" autocomplete="off" maxlength="160" required></label>
+            <label>Secret<input id="okx-secret" type="password" autocomplete="off" maxlength="256" required></label>
+            <label>OKX Passphrase<input id="okx-pass" type="password" autocomplete="off" maxlength="160" required></label>
+            <label>本机解锁口令（至少 12 个字符）<input id="okx-local-pass" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+            <label>再次输入本机解锁口令<input id="okx-local-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+            <p class="trade-detail-hint">解锁口令不是 OKX Passphrase。密文只放在此浏览器，不进入交易库备份。忘记口令只能清除后重新配置；解锁期间仍请保护设备与浏览器。</p>
+            <label class="okx-confirm"><input id="okx-dedicated" type="checkbox" required> 这是本应用专用的只读密钥，不是 Quant Trader 的交易密钥。</label>
+            <button type="submit" class="trade-control" id="okx-connect">测试连接并加密保存</button>
+          </form>
+          <form id="okx-unlock-form" class="okx-form" autocomplete="off" hidden>
+            <label>本机解锁口令<input id="okx-unlock-pass" type="password" autocomplete="off" minlength="12" maxlength="256" required></label>
+            <button type="submit" class="trade-control" id="okx-unlock">解锁并读取</button>
+          </form>
+          <div class="okx-actions">
+            <button type="button" class="trade-control" id="okx-refresh" hidden>手动读取账户</button>
+            <button type="button" class="trade-control" id="okx-incremental" hidden>生成增量预览</button>
+          </div>
+          <p id="okx-note" class="trade-detail-hint" role="status"></p>
+          <div id="okx-snapshot" class="okx-results"></div>
+          <div id="okx-preview" class="okx-results"></div>
         </div>
       </div>
     </section>

@@ -1,4 +1,5 @@
 import './database.js';
+import './okx-settings.js';
 import './pwa-update.js';
 import { afterLayout, initialUI, saveUI } from './ui-state.js';
 import { loadTrades } from './trades.js';
