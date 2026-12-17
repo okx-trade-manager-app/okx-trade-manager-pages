@@ -475,3 +475,6 @@ body:has(.trade-detail[open]) { overflow: hidden; }
   left:auto; max-width:calc(100% - 1.5rem); display:flex; flex-wrap:wrap; gap:.45rem; align-items:center; padding:.6rem; }
 .pwa-update p { flex-basis:100%; margin:0; font-size:.85rem; }
 .pwa-update p:empty, .pwa-update[hidden] { display:none; }
+
+.position-axis { opacity:.27; stroke-width:1; }
+.position-axis-label { fill:var(--muted); font-size:10px; }

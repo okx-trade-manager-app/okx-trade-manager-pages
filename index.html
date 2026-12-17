@@ -78,10 +78,6 @@
         </details>
         <p id="trade-results" class="trade-detail-hint" tabindex="-1" role="status" hidden></p>
         <div id="strategy-overview" hidden></div>
-        <details id="independent-events" class="card event-library" hidden>
-          <summary>独立资金与其他历史事件 <span id="independent-count"></span></summary>
-          <div id="independent-event-rows"></div>
-        </details>
         <div class="trade-list" id="trade-list"></div>
         <div class="trade-pagination" id="trade-pagination" role="group" aria-label="交易列表分页" hidden>
           <button class="trade-control" type="button" id="trade-previous">上一页</button>
@@ -116,7 +112,7 @@
           <h2 class="about-title"><img src="./icons/icon-192.png" width="28" height="28" alt="">应用信息</h2>
           <dl>
             <div><dt>应用名称</dt><dd>OKX Trade Manager</dd></div>
-            <div><dt>测试版本</dt><dd id="running-version">P0-09C-R1</dd></div>
+            <div><dt>测试版本</dt><dd id="running-version">P0-09C-R2</dd></div>
             <div><dt>离线状态</dt><dd id="offline-status" role="status">应用外壳尚未完成缓存</dd></div>
           </dl>
           <button class="trade-control" id="check-update" type="button" hidden>检查更新</button>
@@ -157,9 +153,8 @@
   <aside id="pwa-update" class="pwa-update card" hidden><span>新版已准备好</span><button class="trade-control" id="apply-update" type="button">更新并继续</button><button class="trade-control" id="dismiss-update" type="button" aria-label="稍后更新">稍后</button><p id="apply-update-status" role="status"></p></aside>
   <dialog class="trade-detail" id="trade-detail" aria-labelledby="trade-detail-title">
     <header class="trade-detail-header">
-      <button class="trade-control trade-detail-back" id="trade-detail-back" type="button">返回列表</button>
+      <button class="trade-control trade-detail-back" id="trade-detail-back" type="button" autofocus>返回</button>
       <h2 id="trade-detail-title">交易详情</h2>
-      <button class="trade-control" id="trade-detail-close" type="button" autofocus>关闭</button>
     </header>
     <div class="trade-detail-body" id="trade-detail-body" tabindex="0" aria-label="交易详情内容">
       <p id="trade-detail-message" role="status"></p>

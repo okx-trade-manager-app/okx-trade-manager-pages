@@ -5,7 +5,6 @@ import { directionName, duration, element, instrumentName, localTime, money, sho
 
 const byId = id => document.getElementById(id);
 const filterForm = byId('trade-filters');
-const eventLibrary=byId('independent-events');
 const list = byId('trade-list');
 const results = byId('trade-results');
 const previous = byId('trade-previous');
@@ -131,11 +130,6 @@ function showResults(value) {
     }
     overview.append(section);
   } else if(bits) overview.append(element('p','策略资金费证据未能对账，暂不显示净收益。','trade-detail-hint'));
-  const events=value.independentEvents;
-  eventLibrary.hidden=!events.length;
-  byId('independent-count').textContent=events.length?'· '+events.length+' 项':'';
-  const container=byId('independent-event-rows');
-  container.replaceChildren(...events.map(eventEntry));
   results.hidden = true;
   list.dataset.total = value.total;
   showFilterSummary(value.total);

@@ -14,7 +14,6 @@ const phases = {
 };
 const dialog = document.querySelector('#trade-detail');
 const title = document.querySelector('#trade-detail-title');
-const closeButton = document.querySelector('#trade-detail-close');
 const body = document.querySelector('#trade-detail-body');
 const message = document.querySelector('#trade-detail-message');
 const content = document.querySelector('#trade-detail-content');
@@ -200,7 +199,10 @@ function renderDetail(detail) {
     reasons.append(...verification.reasons.map(issue => element('li', issue)));
     overview.append(reasons);
   }
-  const amounts = detailSection('盈亏概览', element('p', money(net,ccy), 'detail-net'), fieldList([
+  const primary=detail.isStrategy?detail.netWithFunding:net;
+  const amounts = detailSection('盈亏概览',
+    element('p',detail.isStrategy?'净收益 · 含资金费':'净盈亏 · 不含资金费','trade-detail-hint'),
+    element('p', money(primary,ccy), 'detail-net'), fieldList([
     ['已实现盈亏 PnL', money(pnl.amount, ccy, pnl.missing)],
     ['手续费', money(fee.amount, ccy, fee.missing)],
     ['净盈亏（不含资金费）', money(net, ccy)],
@@ -226,14 +228,41 @@ function positionChart(path) {
   if (!path) return detailSection('持仓变化',element('p','缺少可核验的仓位序列，暂不绘图。','trade-detail-hint'));
   const ns='http://www.w3.org/2000/svg';
   const svg=document.createElementNS(ns,'svg');
-  svg.setAttribute('viewBox','0 0 320 132');
+  svg.setAttribute('viewBox','0 0 340 147');
   svg.setAttribute('role','img');
   svg.setAttribute('aria-label','持仓张数随成交时间变化，虚线为无法确认组内顺序的整组变化');
   const {points}=path;
   const high=Math.max(...points.flatMap(p=>[Number(p.before),Number(p.after)]));
   const start=points[0].time, span=points.at(-1).time-start;
-  const y=n=>106-82*Number(n)/high;
-  const x=(p,i)=>20+(span?(p.time-start)/span:i/Math.max(1,points.length-1))*280;
+  const y=n=>110-83*Number(n)/high;
+  // A zero time span remains a single instant, never spread into a fabricated path.
+  const x=p=>61+(span?(p.time-start)/span:0)*263;
+  function axisLine(x1,y1,x2,y2) {
+    const node=document.createElementNS(ns,'line');
+    for(const [key,value] of Object.entries({x1,y1,x2,y2})) node.setAttribute(key,String(value));
+    node.setAttribute('stroke','currentColor');
+    node.classList.add('position-axis');
+    svg.append(node);
+  }
+  function axisText(value,x,y,anchor) {
+    const node=document.createElementNS(ns,'text');
+    node.setAttribute('x',String(x)); node.setAttribute('y',String(y));
+    node.setAttribute('text-anchor',anchor); node.classList.add('position-axis-label');
+    node.textContent=value; svg.append(node);
+  }
+  axisText('持仓（张）',4,13,'start');
+  axisLine(61,27,61,110); axisLine(61,110,324,110);
+  const yLabel=new Intl.NumberFormat('zh-CN',{notation:'compact',maximumSignificantDigits:3});
+  for(const q of [high,high/2,0]) {
+    const tick=y(q);
+    axisLine(57,tick,61,tick);
+    if(q>0) axisLine(61,tick,324,tick);
+    axisText(yLabel.format(q),52,tick+4,'end');
+  }
+  const tickTime=ms=>localTime(ms,span<60000?'second':'minute').replace(/^\d{4}[/-]/,'');
+  axisText(tickTime(start),61,130,'start');
+  if(span) axisText(tickTime(points.at(-1).time),324,130,'end');
+  axisText('北京时间',192,145,'middle');
   const line=(d,dash)=> {
     const shape=document.createElementNS(ns,'path');
     shape.setAttribute('d',d); shape.setAttribute('fill','none'); shape.setAttribute('stroke','currentColor');
@@ -333,7 +362,6 @@ function closeDetail() {
   }
 }
 
-closeButton.addEventListener('click', closeDetail);
 document.querySelector('#trade-detail-back').addEventListener('click', closeDetail);
 dialog.addEventListener('cancel', event => {
   event.preventDefault();
