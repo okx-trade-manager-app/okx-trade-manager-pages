@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7fb">
+  <title>OKX Trade Manager</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon-192.png" type="image/png">
+  <link rel="stylesheet" href="./app.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <img src="./icons/icon-192.png" width="40" height="40" alt="">
+      <span>OKX Trade Manager</span>
+    </div>
+  </header>
+
+  <main class="content">
+    <noscript><p class="card">请启用 JavaScript 以切换页面并使用离线功能。</p></noscript>
+    <section data-page="home" aria-labelledby="home-title">
+      <h1 id="home-title" tabindex="-1">首页</h1>
+      <div class="hero">
+        <h2>交易工作台</h2>
+        <p>查看历史交易、收益统计和复盘记录。</p>
+        <p class="data-status" id="home-database-status">正在检查手机本地数据库</p>
+      </div>
+      <h2 class="section-title">功能入口</h2>
+      <div class="feature-grid">
+        <a class="card feature" href="#trades">
+          <span class="tile-icon" aria-hidden="true"><span class="icon icon-trades"></span></span>
+          <span><strong>历史交易</strong><small>查看交易周期、净盈亏和资金费</small></span>
+        </a>
+        <a class="card feature" href="#stats">
+          <span class="tile-icon" aria-hidden="true"><span class="icon icon-stats"></span></span>
+          <span><strong>收益统计</strong><small>查看已实现收益、手续费和资金费</small></span>
+        </a>
+        <a class="card feature" href="#review">
+          <span class="tile-icon" aria-hidden="true"><span class="icon icon-review"></span></span>
+          <span><strong>交易复盘</strong><small>查看交易备注与标签</small></span>
+        </a>
+      </div>
+    </section>
+
+    <section data-page="trades" aria-labelledby="trades-title" hidden>
+      <h1 id="trades-title" tabindex="-1">历史交易</h1>
+      <div class="card empty-state" id="trade-message">
+        <p id="trade-message-text" role="status">正在读取手机本地交易…</p>
+        <a href="#settings" class="trade-settings-link" id="trade-settings-link" hidden>前往设置导入数据库</a>
+        <button class="trade-control" id="trade-retry" type="button" hidden>重试</button>
+      </div>
+      <div id="trade-browser" hidden>
+        <div class="trade-views" role="group" aria-label="交易周期类型">
+          <button type="button" data-trade-view="complete" aria-pressed="true">完整交易 <strong id="trade-complete"></strong></button>
+          <button type="button" data-trade-view="other" aria-pressed="false">其他周期 <strong id="trade-other"></strong></button>
+        </div>
+        <form class="card trade-filters" id="trade-filters" aria-label="筛选交易">
+          <div class="trade-filter-heading">
+            <h2>筛选交易</h2>
+            <button class="trade-control" type="reset">清除筛选</button>
+          </div>
+          <div class="trade-filter-grid">
+            <label>品种<select name="instrument">
+              <option value="">全部</option><option value="BTC-USDT-SWAP">BTC</option><option value="ETH-USDT-SWAP">ETH</option>
+            </select></label>
+            <label>方向<select name="direction">
+              <option value="">全部</option><option value="long">做多</option><option value="short">做空</option>
+            </select></label>
+            <label>盈亏<select name="profit">
+              <option value="">全部</option><option value="profit">盈利</option><option value="loss">亏损</option>
+              <option value="even">保本</option><option value="incomplete">数据不完整</option>
+            </select></label>
+            <label>开始日期<input name="start" type="date" aria-describedby="trade-date-hint"></label>
+            <label>结束日期<input name="end" type="date" aria-describedby="trade-date-hint"></label>
+          </div>
+          <p id="trade-date-hint">按北京时间开仓日筛选，开仓日缺失时使用周期起始日。</p>
+        </form>
+        <div class="trade-results-heading">
+          <h2 id="trade-results" tabindex="-1" role="status"></h2>
+          <p>净盈亏 = 已实现 PnL + 手续费，资金费单列。</p>
+        </div>
+        <div class="trade-list" id="trade-list"></div>
+        <div class="trade-pagination" id="trade-pagination" role="group" aria-label="交易列表分页" hidden>
+          <button class="trade-control" type="button" id="trade-previous">上一页</button>
+          <span id="trade-page"></span>
+          <button class="trade-control" type="button" id="trade-next">下一页</button>
+        </div>
+      </div>
+    </section>
+
+    <section data-page="stats" aria-labelledby="stats-title" hidden>
+      <h1 id="stats-title" tabindex="-1">统计</h1>
+      <div class="card empty-state">
+        <span class="tile-icon" aria-hidden="true"><span class="icon icon-stats"></span></span>
+        <h2>收益统计待接入</h2>
+        <p>这里将提供基于历史交易计算的收益、手续费和资金费。</p>
+      </div>
+    </section>
+
+    <section data-page="review" aria-labelledby="review-title" hidden>
+      <h1 id="review-title" tabindex="-1">复盘</h1>
+      <div class="card empty-state">
+        <span class="tile-icon" aria-hidden="true"><span class="icon icon-review"></span></span>
+        <h2>交易复盘待接入</h2>
+        <p>这里将提供历史交易的复盘备注和标签。</p>
+      </div>
+    </section>
+
+    <section data-page="settings" aria-labelledby="settings-title" hidden>
+      <h1 id="settings-title" tabindex="-1">设置</h1>
+      <div class="settings-grid">
+        <div class="card settings-card">
+          <h2>应用信息</h2>
+          <dl>
+            <div><dt>应用名称</dt><dd>OKX Trade Manager</dd></div>
+            <div><dt>离线状态</dt><dd id="offline-status" role="status">应用外壳尚未完成缓存</dd></div>
+          </dl>
+        </div>
+        <div class="card settings-card">
+          <h2>数据管理</h2>
+          <dl>
+            <div><dt>数据库状态</dt><dd id="database-status" role="status">正在检查</dd></div>
+          </dl>
+          <dl id="database-details" hidden>
+            <div><dt>数据库版本</dt><dd data-db-field="version"></dd></div>
+            <div><dt>完整交易周期</dt><dd data-db-field="cycles"></dd></div>
+            <div><dt>成交</dt><dd data-db-field="fills"></dd></div>
+            <div><dt>资金账单</dt><dd data-db-field="bills"></dd></div>
+            <div><dt>已保存复盘</dt><dd data-db-field="reviews"></dd></div>
+          </dl>
+          <div class="database-import">
+            <div id="database-import-initial">
+                <label for="database-file">首次导入历史数据库</label>
+                <p id="database-file-hint">请选择下载的 okx-trade-manager.sqlite。数据只保存在这台设备。</p>
+              </div>
+              <div id="database-import-existing" hidden>
+                <p>日常增量导入尚未开放。更新应用不需要重新导入历史数据库。</p>
+                <details id="database-restore"><summary>从完整备份恢复</summary>
+                  <label for="database-file">选择完整数据库备份</label>
+                  <p id="database-restore-hint">仅用于整库恢复。确认后才会替换当前设备数据，不是增量导入。</p>
+                </details>
+              </div>
+            <input type="file" id="database-file" accept=".sqlite,.db" aria-describedby="database-file-hint" disabled>
+            <p id="database-result" role="status"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="trade-detail" id="trade-detail" aria-labelledby="trade-detail-title">
+    <header class="trade-detail-header">
+      <button class="trade-control trade-detail-back" id="trade-detail-back" type="button">返回列表</button>
+      <h2 id="trade-detail-title">交易详情</h2>
+      <button class="trade-control" id="trade-detail-close" type="button" autofocus>关闭</button>
+    </header>
+    <div class="trade-detail-body" id="trade-detail-body" tabindex="0" aria-label="交易详情内容">
+      <p id="trade-detail-message" role="status"></p>
+      <div id="trade-detail-content" hidden></div>
+    </div>
+  </dialog>
+
+  <nav class="bottom-nav" aria-label="主导航">
+    <div class="nav-inner">
+      <a href="#home" aria-current="page"><span class="icon icon-home" aria-hidden="true"></span><span>首页</span></a>
+      <a href="#trades"><span class="icon icon-trades" aria-hidden="true"></span><span>交易</span></a>
+      <a href="#stats"><span class="icon icon-stats" aria-hidden="true"></span><span>统计</span></a>
+      <a href="#review"><span class="icon icon-review" aria-hidden="true"></span><span>复盘</span></a>
+      <a href="#settings"><span class="icon icon-settings" aria-hidden="true"></span><span>设置</span></a>
+    </div>
+  </nav>
+</body>
+</html>
