@@ -488,3 +488,26 @@ body:has(.trade-detail[open]) { overflow: hidden; }
 .okx-results details {border-top:1px solid var(--line);padding:.5rem 0}
 .okx-results summary {cursor:pointer;min-height:32px}
 .okx-results p,.okx-row {font-size:.88rem;overflow-wrap:anywhere;margin:.3rem 0}
+
+.dash-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.dash-card{min-width:0;padding:14px}
+.dash-card h2{margin:.1rem 0 .65rem;font-size:1.05rem}
+.dash-card a{display:inline-block;margin:.45rem .5rem}
+.dash-metrics{margin:.3rem 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem}
+.dash-metrics div{min-width:0;background:#f3f6fb;padding:.5rem;border-radius:9px}
+.dash-metrics dt{font-size:.8rem;color:#45536b}
+.dash-metrics dd{margin:.2rem 0 0;font-weight:650;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.dash-controls{display:flex;gap:.35rem;flex-wrap:wrap}
+.dash-controls button,.dash-point,.dash-filters select,.dash-filters input,.dash-card select{min-height:36px;border:1px solid #cbd8e6;border-radius:8px;background:white;color:#21344d;padding:.3rem .45rem}
+.dash-controls button[aria-pressed=true]{background:#e2edff;border-color:#607fbb}
+.dash-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:.6rem;margin-bottom:.8rem}
+.dash-filters label{display:grid;gap:.35rem;min-width:0}.dash-filters input{min-width:0}
+.dash-filters label[hidden]{display:none}
+.dash-curve{display:block;width:100%;max-height:145px;background:#f2f6fd;border-radius:9px;margin:.5rem 0}
+.dash-curve polyline{fill:none;stroke:#406aaf;stroke-width:2.5;stroke-linejoin:round}
+.dash-bars{display:grid;gap:.22rem;margin:.5rem 0}
+.dash-point{display:grid;grid-template-columns:1fr auto;gap:.2rem .5rem;text-align:left;width:100%;align-items:center}
+.dash-point meter{grid-column:1/-1;width:100%;height:9px}
+.dash-up{color:#176443}.dash-down{color:#a02d40}
+.dash-item{border-top:1px solid #d9e5ef;padding:.45rem 0}
+@media(max-width:680px){.dash-layout{grid-template-columns:minmax(0,1fr)}}

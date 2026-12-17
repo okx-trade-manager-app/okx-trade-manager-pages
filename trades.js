@@ -72,8 +72,8 @@ function card(record) {
   detail.setAttribute('aria-label', `查看详情，${instrument} ${direction}，交易周期 ${cycleId}`);
   detail.addEventListener('click', () => openTradeDetail(cycleId, detail));
   article.append(head, fields, detail);
-  if (!record.label && (!tradeStatus(status, issues).verified || issues.some(i => i !== 'historical-position-verified'))) {
-    article.append(element('p', status === 'zero-candidate' ? '部分历史记录待核对' : tradeStatus(status, issues).label, 'trade-status'));
+  if (!record.label && !(record.verification?.verified ?? tradeStatus(status,issues).verified)) {
+    article.append(element('p', status === 'zero-candidate' ? '交易记录待核对' : tradeStatus(status, issues).label, 'trade-status'));
   }
   return article;
 }

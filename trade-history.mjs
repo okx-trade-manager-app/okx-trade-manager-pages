@@ -1,9 +1,58 @@
 import { loadEvidence, moneyEvents, ordinaryEvidence, strategyEvidence, cycleFundingEntries, exactSum } from './history-evidence.mjs';
-import { parseDecimal, addDecimals } from './shared/decimal.mjs';
+import { parseDecimal, addDecimals, decimalZero } from './shared/decimal.mjs';
 import { readCycleFunding, summarizeCycleFinancials } from './shared/trade-cycle-financials.mjs';
 
 const pageSize = 20;
 const closedStatus = 'zero-candidate';
+const historicalMarker='historical-position-verified';
+export function verifyCycle(c, fills, financials) {
+  const issues=JSON.parse(c.issues_json);
+  const historical=issues.includes(historicalMarker);
+  const reasons=issues.filter(i=>i!==historicalMarker);
+  if (c.status!==closedStatus) return {verified:false,reasons};
+  if (financials.net===null) reasons.push('交易金额或手续费待核对');
+  const goodTimes=Number.isSafeInteger(c.openedAt)&&Number.isSafeInteger(c.closedAt)&&c.openedAt<=c.closedAt;
+  if (!historical) {
+    const linked=fills.length>=2&&fills.length===c.sourceCount&&new Set(fills.map(r=>r.trade_id)).size===fills.length&&
+      fills.every(r=>r.synced&&r.matched_order_id&&r.pos_side===c.posSide&&['buy','sell'].includes(r.side)&&
+        parseDecimal(r.size)?.units>0n&&Number.isSafeInteger(r.filled_at_ms))&&
+      new Set(fills.map(r=>r.marginMode)).size===1&&['cross','isolated'].includes(fills[0]?.marginMode);
+    let flat=false;
+    if(linked&&goodTimes){
+      const rows=[...fills].sort((a,b)=>a.filled_at_ms-b.filled_at_ms);
+      let q=decimalZero,valid=rows[0].filled_at_ms===c.openedAt&&rows.at(-1).filled_at_ms===c.closedAt;
+      for(const group of Map.groupBy(rows,r=>r.filled_at_ms).values()){
+        const changes=group.map(r=>(c.posSide==='long')===(r.side==='buy')?1n:-1n);
+        if(new Set(changes).size>1)valid=false;
+        for(const [i,r] of group.entries())q=addDecimals(q,parseDecimal(r.size),changes[i]);
+        if(q.units<0n||(q.units===0n&&group.at(-1)!==rows.at(-1)))valid=false;
+      }
+      flat=valid&&q.units===0n;
+    }
+    if (!flat||c.pendingGap) reasons.push('成交覆盖、顺序或持仓归并待核对');
+  }
+  return {verified:goodTimes&&!reasons.length,reasons};
+}
+const table=(db,n)=>!!db.selectObject('SELECT 1 FROM sqlite_schema WHERE name=?',[n]);
+export function fundingContext(db){
+  const windows=new Map(db.selectObjects("SELECT key,value FROM app_settings WHERE key LIKE 'phone_funding_windows:%'").map(r=>[r.key.split(':')[1],JSON.parse(r.value)]));
+  const bills=db.selectObjects("SELECT b.inst_id,b.ts_ms,b.mgn_mode,json_extract(b.raw_json,'$.posSide') AS pos_side FROM bills b WHERE b.bill_type='8' AND b.bill_subtype IN ('173','174') AND NOT EXISTS(SELECT 1 FROM funding_allocations a WHERE a.bill_id=b.bill_id AND a.inst_id=b.inst_id) ORDER BY b.ts_ms");
+  return {windows,bills};
+}
+export function cycleFunding(c, financials, verification, ctx, live, marginMode) {
+  const f=financials.funding;
+  const unresolved=ctx.bills.some(b=>b.inst_id===c.instId&&b.ts_ms>=c.openedAt&&b.ts_ms<=c.closedAt&&
+    (!b.pos_side||b.pos_side==='net'||b.pos_side===c.posSide)&&(!b.mgn_mode||!marginMode||b.mgn_mode===marginMode));
+  const covered=verification.verified&&ctx.windows.get(c.instId)?.some(([a,b])=>a<=c.openedAt&&b>=c.closedAt+3600000);
+  const state=unresolved||f.missing||(live&&!covered)?'pending':f.count?'allocated':covered?'zero':'pending';
+  return {fundingStatus:state,netWithFunding:state==='pending'?null:exactSum([financials.net,f.count?f.amount:'0'])};
+}
+export function syncFlag(db) {
+ return table(db,'phone_sync_ledger')?"EXISTS(SELECT 1 FROM phone_sync_ledger j WHERE j.kind='fills' AND j.inst_id=f.inst_id AND j.origin_id=f.trade_id AND j.note IS NULL)":"0";
+}
+export function gapFlag(db){
+ return table(db,'phone_sync_ledger')?"EXISTS(SELECT 1 FROM phone_sync_ledger j JOIN fills f ON f.inst_id=j.inst_id AND f.trade_id=j.origin_id WHERE j.kind='fills' AND j.inst_id=c.inst_id AND j.note IN ('closed-gap','unassigned') AND (f.pos_side=c.pos_side OR f.pos_side IS NULL) AND j.ts_ms BETWEEN c.opened_at_ms AND c.closed_at_ms)":"0";
+}
 const day = new Intl.DateTimeFormat('en', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
 });
@@ -46,14 +95,14 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
   const strategy = strategyEvidence(db,index);
   const cycles = db.selectObjects(`SELECT CAST(c.cycle_id AS TEXT) AS cycleId, c.inst_id AS instId,
       c.pos_side AS posSide, c.status, c.opened_at_ms AS openedAt, c.closed_at_ms AS closedAt,
-      c.source_start_ms AS sourceStart, c.issues_json, i.settle_ccy AS currency
+      c.source_start_ms AS sourceStart,c.source_fill_count AS sourceCount,${gapFlag(db)} AS pendingGap, c.issues_json, i.settle_ccy AS currency
     FROM trade_cycles AS c LEFT JOIN instrument_specs AS i ON i.inst_id = c.inst_id
     WHERE c.superseded_at_ms IS NULL
     ORDER BY COALESCE(c.source_start_ms, c.opened_at_ms) DESC NULLS LAST, c.cycle_id DESC`);
-  const fills = db.selectObjects(`SELECT CAST(c.cycle_id AS TEXT) AS cycleId, f.pnl, f.fee, f.fee_ccy, f.filled_at_ms
+  const fills = db.selectObjects(`SELECT CAST(c.cycle_id AS TEXT) AS cycleId, f.pnl, f.fee, f.fee_ccy, f.filled_at_ms,f.trade_id,f.size,f.side,f.pos_side,o.ord_id AS matched_order_id,o.trade_mode AS marginMode,${syncFlag(db)} AS synced
     FROM trade_cycle_fills AS l
     JOIN trade_cycles AS c ON c.cycle_id = l.cycle_id AND c.inst_id = l.inst_id AND c.superseded_at_ms IS NULL
-    JOIN fills AS f ON f.inst_id = l.inst_id AND f.trade_id = l.trade_id`);
+    JOIN fills AS f ON f.inst_id = l.inst_id AND f.trade_id = l.trade_id LEFT JOIN orders o ON f.ord_id=o.ord_id AND f.inst_id=o.inst_id`);
   const byCycle = Map.groupBy(fills, fill => fill.cycleId);
   const funding = readFunding(db);
   const complete = cycles.filter(cycle => cycle.status === closedStatus).length;
@@ -80,7 +129,7 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
     if (profit && result !== profit) continue;
     const { cycleId, instId, posSide, status } = cycle;
     matches.push({ cycleId, instId, posSide, status, openedAt, closedAt, fillCount: cycleFills.length,
-      financials, result, issuesJson: cycle.issues_json });
+      financials, result, verification:verifyCycle(cycle,cycleFills,financials), issuesJson: cycle.issues_json });
   }
 
   if (view === 'strategy') for (const record of strategy.items) {
@@ -125,7 +174,7 @@ export function queryTradeDetail(db, cycleId) {
     return item?{...item,isStrategy:true}:null;
   }
   const cycle = db.selectObject(`SELECT c.inst_id AS instId, c.pos_side AS posSide, c.status,
-      c.opened_at_ms, c.closed_at_ms, c.opened_precision, c.closed_precision, c.issues_json, i.settle_ccy
+      c.opened_at_ms,c.closed_at_ms,c.opened_at_ms AS openedAt,c.closed_at_ms AS closedAt,c.source_fill_count AS sourceCount,${gapFlag(db)} AS pendingGap,c.opened_precision, c.closed_precision, c.issues_json, i.settle_ccy
     FROM trade_cycles AS c LEFT JOIN instrument_specs AS i ON i.inst_id = c.inst_id
     WHERE c.cycle_id = CAST(? AS INTEGER) AND c.superseded_at_ms IS NULL`, [cycleId]);
   if (!cycle) return null;
@@ -137,9 +186,9 @@ export function queryTradeDetail(db, cycleId) {
           AND length(CAST(f.filled_at_ms AS TEXT)) = 13 THEN 'millisecond'
           WHEN json_type(f.raw_json, '$.csvLine') IS NOT NULL AND f.filled_at_ms % 1000 = 0 THEN 'second' END
       ) AS time_precision,
-      o.ord_id AS matched_order_id,
+      o.ord_id AS matched_order_id,${syncFlag(db)} AS synced,
       NULLIF(json_extract(o.raw_json,'$.lever'),'') AS leverage,
-      NULLIF(json_extract(o.raw_json,'$.tdMode'),'') AS marginMode,
+      COALESCE(o.trade_mode,NULLIF(json_extract(o.raw_json,'$.tdMode'),'')) AS marginMode,
       CASE WHEN b.bill_id IS NOT NULL THEN json_object('id', b.bill_id, 'type', b.bill_type,
         'subtype', b.bill_subtype, 'ms', b.ts_ms) END AS matched_bill,
       (SELECT json_group_array(a.algo_id ORDER BY a.algo_id)
@@ -158,9 +207,10 @@ export function queryTradeDetail(db, cycleId) {
   const evidence=ordinaryEvidence(index,cycleId,fills);
   const fundingEntries=cycleFundingEntries(db,cycleId);
   const unique=field=>{const values=[...new Set(fills.map(r=>r[field]).filter(Boolean))];return values.length===1?String(values[0]):null;};
+  const verification=verifyCycle(cycle,fills,financials);
   return {
-    cycleId, instId, posSide, status, leverage:unique('leverage'),marginMode:unique('marginMode'),
-    netWithFunding:financials.funding.count && !financials.funding.missing?exactSum([financials.net,financials.funding.amount]):null,
+    cycleId, instId, posSide, status, verification, leverage:fills.every(r=>parseDecimal(r.leverage)?.units>0n)?unique('leverage'):null,marginMode:unique('marginMode'),
+    ...cycleFunding(cycle,financials,verification,fundingContext(db),fills.some(r=>r.synced),unique('marginMode')),
     hasR4:index.size>0, groups:evidence.groups, orderEvidence:[...evidence.orders.entries()], moneyEvents:[...evidence.money,...fundingEntries],
     opened: storedTime(cycle.opened_at_ms, cycle.opened_precision),
     end: storedTime(cycle.closed_at_ms, cycle.closed_precision),
@@ -169,7 +219,7 @@ export function queryTradeDetail(db, cycleId) {
     financials,
     fills: fills.map(({ time_precision, matched_bill, algoIds, leverage: _leverage, marginMode: _mode, ...fill }) => ({
       evidencePhase:evidence.phases.get(fill.trade_id) ?? null,
-      liquidation:evidence.liquidation.has(fill.trade_id),
+      liquidation:evidence.liquidation.has(fill.trade_id)||(fill.synced===1&&['104','105'].includes(fill.sub_type)),
       ...fill, time: storedTime(fill.filled_at_ms, time_precision),
       matched_bill: matched_bill === null ? null : JSON.parse(matched_bill),
       algoIds: JSON.parse(algoIds),

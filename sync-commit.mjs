@@ -141,7 +141,7 @@ function dbUpdate(db,table,data,id,value){
 function rawFor(x){
  const r=x.row;
  const allowed={
-  orders:'ordId instId clOrdId ordType state side posSide tdMode px sz accFillSz avgPx fee feeCcy cTime uTime algoId',
+  orders:'ordId instId clOrdId ordType state side posSide tdMode lever px sz accFillSz avgPx fee feeCcy cTime uTime algoId',
   algos:'algoId instId algoClOrdId ordType state side posSide tdMode triggerPx triggerPxType orderPx tpTriggerPx slTriggerPx sz triggerTime cTime uTime ordId',
   fills:'tradeId instId ordId billId side posSide fillTime ts fillPx fillSz fillPnl fee feeCcy subType execType fillMarkPx',
   bills:'billId instId type subType ccy mgnMode posSide balChg fee pnl ts sz ordId tradeId'
@@ -168,11 +168,18 @@ function applyRaw(db,data,identity,cutoffs){
  for(const x of ordered){
   const {kind,oid,inst,ts}=x,r=rawFor(x),prev=identity.knownRows.get(key(kind,inst,oid));
   if(prev){
+    const priorLedger=db.prepare("SELECT 1 ok FROM phone_sync_ledger WHERE kind=? AND inst_id=? AND origin_id=?").get(kind,inst,oid);
+    const oldRaw=JSON.parse(prev.raw_json);
+    let enriched=null;
+    if(kind==='orders'&&priorLedger&&!val(oldRaw.lever)&&decimal(r.lever)?.units>0n&&orderCheck(prev,r).every(v=>v===true)){
+      enriched={...oldRaw,lever:r.lever};
+      dbUpdate(db,'orders',{raw_json:JSON.stringify(enriched)},'ord_id',oid);
+    }
     if((kind==='orders'||kind==='algos')&&ts>(prev.updated_at_ms??prev.created_at_ms??0)){
       if(kind==='orders'&&decimal(prev.filled_size)&&decimal(r.accFillSz)&&addDecimals(decimal(r.accFillSz),decimal(prev.filled_size),-1n).units<0n)throw Error('order-filled-size-regressed');
       const {ord_id,algo_id,inst_id,created_at_ms,raw_json,...changes}=newOrder(r,kind==='algos');
       const delta=Object.fromEntries(Object.entries(changes).filter(([k,v])=>v!==null));
-      if(db.prepare('SELECT 1 ok FROM phone_sync_ledger WHERE kind=? AND inst_id=? AND origin_id=?').get(kind,inst,oid))delta.raw_json=raw_json;
+      if(priorLedger)delta.raw_json=JSON.stringify({...oldRaw,...enriched,...JSON.parse(raw_json)});
       dbUpdate(db,kindTable(kind),delta,types[kind].db,oid);counts.updates++;
     }
     continue;
@@ -358,7 +365,10 @@ export function prepareSync(db,input){
  if(evidence.account!=='matched')throw Error('identity-insufficient');
  const dirty=entries.some(x=>{
    const old=evidence.knownRows.get(key(x.kind,x.inst,x.oid));
-   return !old||(['orders','algos'].includes(x.kind)&&x.ts>(old.updated_at_ms??old.created_at_ms??0));
+   return !old||(['orders','algos'].includes(x.kind)&&x.ts>(old.updated_at_ms??old.created_at_ms??0))||
+     (x.kind==='orders'&&decimal(x.row.lever)?.units>0n&&!val(JSON.parse(old.raw_json).lever)&&orderCheck(old,x.row).every(v=>v===true)&&
+       db.prepare("SELECT 1 ok FROM sqlite_schema WHERE name='phone_sync_ledger'").get()&&
+       db.prepare("SELECT 1 ok FROM phone_sync_ledger WHERE kind='orders' AND inst_id=? AND origin_id=?").get(x.inst,x.oid));
  });
  const pending=db.prepare("SELECT 1 ok FROM sqlite_schema WHERE name='phone_sync_ledger'").get()&&
    db.prepare("SELECT 1 ok FROM phone_sync_ledger j WHERE (j.kind='fills' AND j.note='unassigned') OR (j.kind='bills' AND json_extract(j.payload,'$.type')='8' AND NOT EXISTS (SELECT 1 FROM funding_allocations a WHERE a.bill_id=j.origin_id)) LIMIT 1").get();
@@ -389,6 +399,18 @@ export function commitSync(db,input,{now=Date.now(),fault=()=>{}}={}){
      const old=db.prepare('SELECT cursor FROM sync_state WHERE resource=? AND inst_id=? AND query_scope=?').get(c.kind,c.inst,scope)?.cursor;
      const cursor=complete&&Number(c.newest)>Number(old??0)?String(c.newest):null;
      water.run(c.kind,c.inst,scope,cursor,c.oldest??null,now,complete?now:null,complete?'ok':'partial',complete?null:'coverage-or-position-unproven');
+   }
+   for(const inst of instruments){
+     const c=win.get(key(inst,'bills'));
+     if(c&&!c.historyUnproven&&Number.isSafeInteger(input.sampleStart)&&input.sampleStart<=now&&input.sampleStart>0){
+       const floor=c.scope==='exhausted'?input.sampleStart-89*DAY:Number(c.oldest);
+       if(floor>0&&floor<input.sampleStart){
+         const k='phone_funding_windows:'+inst, intervals=[...JSON.parse(setting(db,k)??'[]'),[floor,input.sampleStart]].sort((a,b)=>a[0]-b[0]);
+         const joined=[];
+         for(const row of intervals){const prev=joined.at(-1);if(prev&&row[0]<=prev[1])prev[1]=Math.max(prev[1],row[1]);else joined.push(row);}
+         put(db,k,JSON.stringify(joined));
+       }
+     }
    }
    const pending=db.prepare("SELECT COUNT(*) n FROM phone_sync_ledger WHERE kind='fills' AND note IS NOT NULL").get().n;
    const summary={at:now,counts,newCycles,funding,pending,positions:outcomes,

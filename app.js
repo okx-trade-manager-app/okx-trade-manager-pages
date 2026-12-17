@@ -1,6 +1,7 @@
 import './database.js';
 import './okx-settings.js';
 import './pwa-update.js';
+import {refreshDashboard} from './dashboard.js';
 import { afterLayout, initialUI, saveUI } from './ui-state.js';
 import { loadTrades } from './trades.js';
 
@@ -19,6 +20,7 @@ function showPage(moveFocus = false) {
   const heading = active.querySelector('h1');
   document.title = active === pages[0] ? 'OKX Trade Manager' : heading.textContent + ' · OKX Trade Manager';
   if (active.dataset.page === 'trades') loadTrades();
+  refreshDashboard(active.dataset.page);
   if (moveFocus) {
     heading.focus({ preventScroll: true });
     window.scrollTo(0, 0);

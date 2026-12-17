@@ -167,7 +167,7 @@ function renderDetail(detail) {
   const { cycleId, instId, posSide, status, opened, end, issues, fillCount, orderCount, financials, fills } = detail;
   detail.path = positionPath(detail);
   const complete = status === 'zero-candidate';
-  const verification = tradeStatus(status, issues);
+  const verification = {...tradeStatus(status, issues), ...detail.verification};
   const { ccy, pnl, fee, net, funding } = financials;
   title.textContent = detail.isStrategy ? detail.label+' · '+instrumentName(instId)+' '+directionName(posSide)
     : instrumentName(instId)+' '+directionName(posSide)+' · 交易详情';
@@ -178,14 +178,14 @@ function renderDetail(detail) {
     notices.push(element('p', '该周期归并状态待核对。以下内容仅代表已关联成交，完整持仓过程尚未核实。',
       'trade-detail-notice needs-review'));
   } else if (!verification.verified) {
-    notices.push(element('p', '该周期按已关联成交累计归零，尚未经过交易所持仓快照确认。', 'trade-detail-notice'));
+    notices.push(element('p', '已关联成交仍有未核对事项，请查看下方原因。', 'trade-detail-notice'));
   }
   const overview = detailSection('交易基本信息', ...notices, fieldList([
     ['品种', instrumentName(instId)], ['方向', directionName(posSide)],
     ...(!detail.isStrategy && !verification.verified ? [['交易状态',verification.label]] : []),
 
-    [detail.isStrategy?'首笔成交（北京时间）':'开仓时间（北京时间）',stamp(opened,detail.isStrategy?'未找到时间':'未找到开仓时间')],
-    [detail.isStrategy?'末笔成交（北京时间）':'平仓时间（北京时间）',stamp(end,detail.isStrategy?'时间尚未确定':'平仓时间尚未确定')],
+    [detail.isStrategy?'首笔成交（北京时间）':'开仓时间（北京时间）',localTime(opened?.ms,'second',detail.isStrategy?'未找到时间':'未找到开仓时间')],
+    [detail.isStrategy?'末笔成交（北京时间）':'平仓时间（北京时间）',localTime(end?.ms,'second',detail.isStrategy?'时间尚未确定':'平仓时间尚未确定')],
     [detail.isStrategy?'成交跨度':'持仓时长',duration(opened?.ms ?? null,end?.ms ?? null)],
     ...(detail.leverage ? [['杠杆', String(detail.leverage).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')+'×']] : []),
     ...(detail.marginMode ? [['保证金模式',({cross:'全仓',isolated:'逐仓'})[detail.marginMode]??'未确认']] : []),
@@ -205,9 +205,11 @@ function renderDetail(detail) {
     element('p', money(primary,ccy), 'detail-net'), fieldList([
     ['已实现盈亏 PnL', money(pnl.amount, ccy, pnl.missing)],
     ['手续费', money(fee.amount, ccy, fee.missing)],
-    ['净盈亏（不含资金费）', money(net, ccy)],
-    ['已分配资金费', funding.count ? `${money(funding.amount, 'USDT', funding.missing)} · ${funding.count} 条账单` : '未分配'],
-    ['净收益（含已分配资金费）', detail.netWithFunding==null?'未核定':money(detail.netWithFunding,ccy)],
+    ...(detail.isStrategy ? [['净盈亏（不含资金费）', money(net, ccy)]] : []),
+    ['资金费', detail.isStrategy ? money(funding.amount,'USDT',funding.missing) :
+      detail.fundingStatus==='zero' ? '0.00 USDT' : detail.fundingStatus==='allocated' ? money(funding.amount,'USDT') :
+      funding.count&&!funding.missing ? '待核对（已归属 '+money(funding.amount,'USDT')+'）' : '待核对'],
+    ...(!detail.isStrategy ? [['净收益（含资金费）', detail.netWithFunding==null?'待核对':money(detail.netWithFunding,ccy)]] : []),
     ...(detail.moneyEvents ?? []).filter(e=>e.category==='special').map(e=>[e.type+'（单列）',money(e.amount,e.currency)]),
   ], 'trade-detail-fields trade-detail-financials'),
   element('p', detail.isStrategy && detail.fundingUncertain ?

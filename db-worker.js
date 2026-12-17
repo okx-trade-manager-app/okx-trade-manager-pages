@@ -1,4 +1,6 @@
 import initSQLite from './vendor/sqlite/sqlite3.mjs';
+import { backupSuperset } from './backup-guard.mjs';
+import { queryStats } from './trade-stats.mjs';
 import { queryTradeDetail, queryTradeHistory } from './trade-history.mjs';
 import { localSyncContext,stagePreview } from './sync-stage.mjs';
 
@@ -119,6 +121,8 @@ async function importFile(file, replace) {
       if (error instanceof DatabaseError) throw error;
       throw new DatabaseError('数据库完整性或 V4 业务表检查未通过。');
     }
+    const safe=readStored(current=>backupSuperset(current,source),'r');
+    if(safe===false)throw new DatabaseError('备份比本机数据旧、缺少本机记录或账户不一致，未覆盖。请使用最新的完整备份。');
     persistDatabase(source);
     return readStored(getSummary);
   } finally {
@@ -197,6 +201,7 @@ self.addEventListener('message', async ({ data: { id, type, file, replace, filte
             throw new DatabaseError(reasons[e.message]??(type==='sync-commit'?'本次同步未提交，原历史库保留。':'无法读取手机本地数据库。'));
           }
         }
+        if (type === 'stats') return readStored(db => queryStats(db, filters), 'r');
         if (type === 'trades') return readStored(db => queryTradeHistory(db, filters), 'r');
         if (type === 'trade-detail') return readStored(db => queryTradeDetail(db, cycleId), 'r');
         return readStored(getSummary);

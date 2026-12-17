@@ -10,7 +10,7 @@ function delta(row, side) {
 // Only a closed, verified ordinary cycle gives a known zero starting inventory.
 export function positionPath(detail) {
   const { fills, posSide, issues, status, groups }=detail;
-  if (detail.isStrategy || status!=='zero-candidate' || !issues.includes('historical-position-verified') ||
+  if (detail.isStrategy || status!=='zero-candidate' || !(detail.verification?.verified || issues.includes('historical-position-verified')) ||
       !['long','short'].includes(posSide) || !fills.length ||
       fills.some(row=>!row.time || !delta(row,posSide))) return null;
   let inventory=decimalZero, peak=decimalZero, peakKnown=true;
@@ -30,8 +30,10 @@ export function positionPath(detail) {
       if (event.length>1) {
         const proof=groups?.find(g=>g.fillIds.length===event.length && event.every(r=>g.fillIds.includes(r.trade_id)));
         const a=parseDecimal(String(proof?.before)), b=parseDecimal(String(proof?.after));
-        if (!proof?.entireGroupVerified || !a || !b || addDecimals(a,before,-1n).units ||
-            addDecimals(b,inventory,-1n).units) return null;
+        const sameDirection=changes.every(c=>c.units>0n)||changes.every(c=>c.units<0n);
+        if (!(sameDirection&&event.every(r=>r.synced))&&
+            (!proof?.entireGroupVerified || !a || !b || addDecimals(a,before,-1n).units ||
+            addDecimals(b,inventory,-1n).units)) return null;
         if (changes.some(x=>x.units>0n) && changes.some(x=>x.units<0n)) peakKnown=false;
       }
       if (inventory.units===0n && points.length && event!==events.at(-1)) return null;

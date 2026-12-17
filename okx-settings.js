@@ -8,6 +8,7 @@ const by=id=>document.getElementById(id);
 const ui={form:by('okx-connect-form'),unlock:by('okx-unlock-form'),panel:by('okx-connection'),edit:by('okx-edit'),
   refresh:by('okx-refresh'),retest:by('okx-retest'),restore:by('okx-restore-sync'),newCycles:by('okx-new-cycles'),remove:by('okx-remove'),status:by('okx-status'),last:by('okx-last'),
   note:by('okx-note'),snapshot:by('okx-snapshot'),previewButton:by('okx-incremental'),preview:by('okx-preview')};
+const homeKey='okx-trade-manager:home-read:v1';
 const metaKey='okx-trade-manager:last-okx-read:v1';
 const stored=k=>{try{return localStorage.getItem(k);}catch{return null;}};
 function denyText(error){return errorText[error?.key]??'这次未能完成读取，请检查设置或稍后重试。';}
@@ -21,7 +22,45 @@ const fmtTime=t=>/^\d{13}$/.test(t??'')?localTime(Number(t), 'second'):'未提�
 const numberOf=(s)=>/^[-+]?\d+(?:\.\d+)?$/.test(s??'')?s:'未提供';
 const enabled=!!globalThis.crypto?.subtle && !!globalThis.indexedDB && isSecureContext;
 let client=null,account=null,busy=false,saved=false,lastUid=null;
-let last=0,lastAttempt=0,syncReport=null,authToken=null,timer=0;
+let last=0,lastAttempt=0,syncReport=null,authToken=null,timer=0,home=null,homeNote='',homeSyncNote='',homeBusy=false;
+const homeVisible=()=>!document.querySelector('[data-page="home"]').hidden;
+function emitHome(){
+ window.dispatchEvent(new CustomEvent('okx-home-state',{detail:{...home,last,syncNote:homeSyncNote,busy:busy||homeBusy,connected:!!client,
+  note:homeNote||(navigator.onLine===false?'离线，显示上次读取':client?'已连接 · 只读':home?'未连接，显示上次读取':'未连接')}}));
+}
+function clearHome(){home=null;homeNote='';homeSyncNote='';try{localStorage.removeItem(homeKey);}catch{}emitHome();}
+function readHome(token){try{const h=JSON.parse(stored(homeKey));if(h?.token===token&&h.data?.at)home=h.data;}catch{}emitHome();}
+function num(x){return typeof x==='string'&&/^[-+]?\d+(?:\.\d+)?$/.test(x)&&Number.isFinite(Number(x))?x:null;}
+function briefOrder(r){
+ return {name:r.instId?.split('-')[0]+' 永续',size:num(r.sz), side:sideName[r.posSide]??sideName[r.side]??'未知',
+  state:stateName[r.state]??'—',type:orderName[r.ordType]??'委托',price:num(r.px??r.orderPx),
+  trigger:num(r.triggerPx),tp:num(r.tpTriggerPx),sl:num(r.slTriggerPx)};
+}
+async function refreshHomeAccount(force=false){
+ if(!client||homeBusy||busy||(!force&&(!homeVisible()||Date.now()-(home?.at??0)<INTERVAL))||navigator.onLine===false){emitHome();return;}
+ const active=client, token=authToken;
+ homeBusy=true;homeNote='正在读取账户和委托…';syncControls();
+ try{
+  const balance=await active.page('balance'), a=balance.flatMap(x=>x.details??[]).find(x=>x.ccy==='USDT');
+  const positions=[],orders=[],algos=[];
+  for(const inst of instruments){
+   positions.push(...await active.page('positions',inst));
+   orders.push(...await active.page('ordersPending',inst,{limit:100}));
+   for(const kind of algoKinds)algos.push(...await active.page('algoPending',inst,{ordType:kind,limit:100}));
+  }
+  if(active!==client||token!==authToken)return;
+  const data={at:Date.now(),asset:{eq:num(a?.eq),available:num(a?.availBal),upl:num(a?.upl)},
+   positions:positions.filter(r=>num(r.pos)!==null&&Number(r.pos)!==0).map(r=>({
+    name:r.instId?.split('-')[0]+' 永续',side:sideName[r.posSide]??'未知',size:num(r.pos),avg:num(r.avgPx),mark:num(r.markPx),
+    leverage:num(r.lever),mode:modeName[r.mgnMode],upl:num(r.upl),roi:num(r.uplRatio)===null?null:Number(r.uplRatio),liq:Number(r.liqPx)>0?num(r.liqPx):null
+   })),orders:orders.map(briefOrder),algos:algos.map(briefOrder)};
+  home=data;homeNote=(orders.length>=100||algos.length>=100)?'活动委托较多，仅显示各接口首批记录':'';
+  try{localStorage.setItem(homeKey,JSON.stringify({token,data}));}catch{}
+ }catch(e){
+  if(active===client)homeNote=denyText(e)+(home?' 显示上次读取。':'');
+ }finally{homeBusy=false;syncControls();scheduleAuto();}
+}
+
 const INTERVAL=5*60*1000;
 const scope=new URL('.',import.meta.url).pathname;
 export const syncBusy=()=>busy;
@@ -41,7 +80,8 @@ function syncControls(){
   ui.restore.hidden=!syncReport?.hasRecovery;
   ui.retest.hidden=!saved;ui.remove.hidden=!saved&&!legacy;ui.unlock.hidden=saved||!legacy;
   ui.edit.textContent=saved||legacy?'修改连接配置':'配置专用只读密钥';
-  for(const el of ui.panel.querySelectorAll('button,input'))el.disabled=busy||!enabled;
+  for(const el of ui.panel.querySelectorAll('button,input'))el.disabled=busy||homeBusy||!enabled;
+  emitHome();
 }
 async function loadSnapshot(active){
   const balance=await active.page('balance');
@@ -83,7 +123,7 @@ function paint(s){
 
 function clearFields(form){for(const e of form.querySelectorAll('input'))e.value='';}
 function updateLast() {}
-function guardedStart(){if(busy||!enabled||document.documentElement.dataset.appUpdating)return false;busy=true;syncControls();return true;}
+function guardedStart(){if(busy||homeBusy||!enabled||document.documentElement.dataset.appUpdating)return false;busy=true;syncControls();return true;}
 function finish(){busy=false;syncControls();}
 function authMessage(e){return (e?.stage==='time'?'连接阶段（OKX 公共服务及校时）：':'鉴权阶段（账户及只读权限）：')+denyText(e);}
 function wipe(c){if(c)c.key=c.secret=c.pass='';}
@@ -97,16 +137,18 @@ async function checkConnection(credentials,token){
     if(lastUid!==null&&lastUid!==checked.uid){ui.snapshot.replaceChildren();ui.preview.replaceChildren();last=0;
       try{localStorage.removeItem(metaKey);}catch{}}
     lastUid=checked.uid;
+    readHome(token);
     resetClient();client=candidate;account=checked;authToken=token;
     try{localStorage.removeItem(vaultKey);}catch{}
     ui.note.textContent='已连接。同步结果稍后显示。';
     await loadLastSync();
     scheduleAuto();
+    if(homeVisible())setTimeout(()=>void refreshHomeAccount(),100);
   }catch(e){
     candidate?.close();
     resetClient();
     if(e?.notReadOnly){
-      ui.snapshot.replaceChildren();ui.preview.replaceChildren();
+      ui.snapshot.replaceChildren();ui.preview.replaceChildren();clearHome();
       saved=!await clearDevice(token);
       if(!saved){try{localStorage.removeItem(vaultKey);localStorage.removeItem(metaKey);}catch{}last=0;}
       ui.note.textContent='已拒绝并移除不是纯只读的配置。请使用权限仅为 Read 的 Key。';
@@ -120,7 +162,8 @@ async function fromDevice(auto=false){
   try{
     const savedInfo=await loadDevice();
     saved=!!savedInfo;
-    if(!savedInfo){finish();return;}
+    if(!savedInfo){clearHome();finish();return;}
+    readHome(savedInfo.token);
     if(document.visibilityState==='hidden'&&auto){wipe(savedInfo.credentials);finish();return;}
     await checkConnection(savedInfo.credentials,savedInfo.token);
   }catch{
@@ -133,6 +176,7 @@ async function saveThenCheck(credentials){
   let token;
   try{
     token=await saveDevice(credentials);
+    clearHome();
     saved=true;ui.form.hidden=true;clearFields(ui.form);syncControls();
   }catch{
     wipe(credentials);ui.note.textContent='浏览器未能加密保存，请检查本机站点存储；未发送连接请求。';
@@ -160,7 +204,7 @@ ui.retest.onclick=()=>fromDevice();
 ui.remove.onclick=async()=>{
   if(!confirm('清除此浏览器保存的 OKX 凭据？历史交易数据库不受影响。')||!guardedStart())return;
   try{
-    resetClient();await clearDevice();
+    resetClient();await clearDevice();clearHome();
     localStorage.removeItem(vaultKey);localStorage.removeItem(metaKey);last=0;lastUid=null;saved=false;
     ui.form.hidden=true;clearFields(ui.form);clearFields(ui.unlock);ui.snapshot.replaceChildren();ui.preview.replaceChildren();
     clearTimeout(timer);void loadLastSync();
@@ -198,6 +242,7 @@ function scheduleAuto({immediate=false}={}){
   timer=setTimeout(()=>{if(client&&!document.hidden&&navigator.onLine!==false)void runSync(false);},wait);
 }
 async function runSync(manual){
+  if(homeBusy){if(!manual)timer=setTimeout(()=>void runSync(false),1000);return;}
   if(!client||!account||(!manual&&document.hidden)||navigator.onLine===false||!guardedStart())return;
   const active=client, previously=account.uid;
   try{
@@ -209,6 +254,7 @@ async function runSync(manual){
       if(ctx.account==='mismatch')throw Error('当前 OKX 账户与历史库不一致；未写入。');
       if(!manual&&ctx.last?.at&&Date.now()-ctx.last.at<INTERVAL){await loadLastSync();return;}
       lastAttempt=Date.now();
+      homeSyncNote='正在同步交易…';emitHome();
       ui.note.textContent='正在核对账户、读取新增交易…';
       const checked=await active.authenticate();
       if(active!==client||previously!==checked.uid)throw Error('OKX 账户发生变化；本次未写入。');
@@ -217,15 +263,17 @@ async function runSync(manual){
       const report=await requestDatabase('sync-commit',{uid:checked.uid,preview});
       renderResult(report);
       const t=report.newCycles.closed+report.newCycles.open;
+      homeSyncNote=t?'新增 '+t+' 笔交易':'交易同步完成，无新增';
       ui.note.textContent=(t?'同步完成，新增 '+t+' 笔交易。':'同步完成，没有新增交易。')+
         (report.pending?'有 '+report.pending+' 笔成交待核对。':report.coverage?' 部分旧历史范围待核对。':'');
       window.dispatchEvent(new Event('okx-sync-database-changed'));
     });
   }catch(e){
-    if(e?.notReadOnly){const token=authToken;resetClient();if(token){try{saved=!await clearDevice(token);}catch{}}
+    if(e?.notReadOnly){const token=authToken;resetClient();clearHome();if(token){try{saved=!await clearDevice(token);}catch{}}
       ui.note.textContent='已拒绝非纯只读的配置，历史库未写入。';}
     else ui.note.textContent=e?.key?denyText(e)+' 原历史库保留。':e.message;
-  }finally{lastAttempt=Date.now();finish();scheduleAuto();}
+    homeSyncNote=e.message?.includes('不一致')?'账户与本机库不一致，未写入':'交易未完成同步，本机记录保留';
+  }finally{lastAttempt=Date.now();finish();scheduleAuto();if(!manual&&homeVisible())void refreshHomeAccount();}
 }
 ui.previewButton.onclick=()=>runSync(true);
 ui.restore.onclick=async()=>{
@@ -246,3 +294,8 @@ window.addEventListener('pageshow',e=>{if(e.persisted){syncControls();void fromD
 if(!enabled)ui.note.textContent='请在受信任的 HTTPS 地址使用新版 Chrome。';
 syncControls();
 if(enabled){void loadLastSync();void fromDevice(true);}
+
+window.addEventListener('okx-home-opened',()=>{emitHome();void refreshHomeAccount();});
+window.addEventListener('okx-home-refresh',async()=>{if(!client)return;await refreshHomeAccount(true);await runSync(true);});
+window.addEventListener('offline',()=>{homeNote='离线，保留上次账户数据';emitHome();});
+window.addEventListener('online',()=>{homeNote='';if(homeVisible())void refreshHomeAccount(true);else emitHome();});

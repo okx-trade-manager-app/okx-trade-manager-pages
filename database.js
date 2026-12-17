@@ -76,7 +76,7 @@ input.addEventListener('change', async () => {
     return;
   }
   const replace = Boolean(summary);
-  if (replace && !window.confirm('替换会覆盖此设备上的本地交易数据和复盘记录。确定替换吗？')) {
+  if (replace && !window.confirm('将校验并恢复完整备份；如果缺少手机现有交易、复盘或标签，将拒绝覆盖。确定继续？')) {
     result.textContent = '已取消替换。';
     return;
   }

@@ -16,25 +16,23 @@
     <noscript><p class="card">请启用 JavaScript 以切换页面并使用离线功能。</p></noscript>
     <section data-page="home" aria-labelledby="home-title">
       <h1 id="home-title" tabindex="-1">首页</h1>
-      <div class="hero">
-        <h2>交易工作台</h2>
-        <p>查看历史交易、收益统计和复盘记录。</p>
-        <p class="data-status" id="home-database-status">正在检查手机本地数据库</p>
-      </div>
-      <h2 class="section-title">功能入口</h2>
-      <div class="feature-grid">
-        <a class="card feature" href="#trades">
-          <span class="tile-icon" aria-hidden="true"><span class="icon icon-trades"></span></span>
-          <span><strong>历史交易</strong><small>查看交易周期、净盈亏和资金费</small></span>
-        </a>
-        <a class="card feature" href="#stats">
-          <span class="tile-icon" aria-hidden="true"><span class="icon icon-stats"></span></span>
-          <span><strong>收益统计</strong><small>查看已实现收益、手续费和资金费</small></span>
-        </a>
-        <a class="card feature" href="#review">
-          <span class="tile-icon" aria-hidden="true"><span class="icon icon-review"></span></span>
-          <span><strong>交易复盘</strong><small>查看交易备注与标签</small></span>
-        </a>
+      <div class="dash-layout">
+        <section class="card dash-card" aria-labelledby="account-title"><h2 id="account-title">当前账户</h2>
+          <div id="home-account"><p>尚未取得账户数据。</p></div>
+          <p id="home-market-status" class="trade-detail-hint" role="status"></p>
+          <button id="home-refresh" class="trade-control" type="button">刷新账户与交易</button>
+          <a href="#settings">连接设置</a>
+        </section>
+        <section class="card dash-card"><h2>当前持仓</h2><div id="home-positions">—</div></section>
+        <section class="card dash-card"><h2>当前委托</h2><div id="home-orders">—</div></section>
+        <section class="card dash-card"><h2>交易表现</h2>
+          <div id="home-period" class="dash-controls" role="group" aria-label="交易表现期间">
+            <button data-period="today">今日</button><button data-period="last7">近 7 日</button>
+            <button data-period="month">本月</button><button data-period="all" aria-pressed="true">累计</button>
+          </div>
+          <p id="home-database-status" class="trade-detail-hint">正在检查手机本地数据库</p>
+          <div id="home-performance"></div><a href="#stats">查看交易统计</a>
+        </section>
       </div>
     </section>
 
@@ -90,11 +88,19 @@
 
     <section data-page="stats" aria-labelledby="stats-title" hidden>
       <h1 id="stats-title" tabindex="-1">交易统计</h1>
-      <div class="card empty-state">
-        <span class="tile-icon" aria-hidden="true"><span class="icon icon-stats"></span></span>
-        <h2>收益统计待接入</h2>
-        <p>这里将提供基于历史交易计算的收益、手续费和资金费。</p>
-      </div>
+      <form id="stats-filters" class="card dash-card dash-filters">
+        <label>时间<select name="period">
+          <option value="all">全部历史</option><option value="today">今日</option><option value="week">本周</option>
+          <option value="month">本月</option><option value="year">本年</option><option value="last7">最近 7 日</option>
+          <option value="last30">最近 30 日</option><option value="custom">自定义日期</option>
+        </select></label>
+        <label class="stats-custom" hidden>开始日期<input name="start" type="date"></label>
+        <label class="stats-custom" hidden>结束日期<input name="end" type="date"></label>
+        <label>品种<select name="instrument"><option value="">全部</option><option value="BTC-USDT-SWAP">BTC</option><option value="ETH-USDT-SWAP">ETH</option></select></label>
+        <label>方向<select name="direction"><option value="">全部</option><option value="long">做多</option><option value="short">做空</option></select></label>
+        <label>口径<select name="mode"><option value="ordinary">普通交易</option><option value="strategy">策略交易</option><option value="ledger">综合账本</option></select></label>
+      </form>
+      <div id="stats-results" class="dash-layout" aria-live="polite"></div>
     </section>
 
     <section data-page="review" aria-labelledby="review-title" hidden>
@@ -113,7 +119,7 @@
           <h2 class="about-title"><img src="./icons/icon-192.png" width="28" height="28" alt="">应用信息</h2>
           <dl>
             <div><dt>应用名称</dt><dd>OKX Trade Manager</dd></div>
-            <div><dt>测试版本</dt><dd id="running-version">P0-09C-R5</dd></div>
+            <div><dt>测试版本</dt><dd id="running-version">P0-09D 候选版</dd></div>
             <div><dt>离线状态</dt><dd id="offline-status" role="status">应用外壳尚未完成缓存</dd></div>
           </dl>
           <button class="trade-control" id="check-update" type="button" hidden>检查更新</button>
@@ -143,7 +149,7 @@
                 <p>日常增量导入尚未开放。更新应用不需要重新导入历史数据库。</p>
                 <details id="database-restore"><summary>从完整备份恢复</summary>
                   <label for="database-file">选择完整数据库备份</label>
-                  <p id="database-restore-hint">仅用于整库恢复。确认后才会替换当前设备数据，不是增量导入。</p>
+                  <p id="database-restore-hint">仅用于整库恢复。仅接受含当前交易、复盘和标签的备份；不会用较旧的备份覆盖较新的数据。</p>
                 </details>
               </div>
             <input type="file" id="database-file" accept=".sqlite,.db" aria-describedby="database-file-hint" disabled>
