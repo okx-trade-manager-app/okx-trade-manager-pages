@@ -136,8 +136,8 @@ function exportStored(){
   if(!result)throw new DatabaseError('还未导入数据库。');
   return result;
 }
-function adapter(db){return {prepare:sql=>({get:(...args)=>db.selectObject(sql,args),
-  all:(...args)=>db.selectObjects(sql,args),run:(...args)=>db.exec({sql,bind:args})}),exec:sql=>db.exec(sql)};}
+function adapter(db){return {prepare:sql=>({get:(...args)=>db.selectObject(sql,args.length?args:undefined),
+  all:(...args)=>db.selectObjects(sql,args.length?args:undefined),run:(...args)=>db.exec(args.length?{sql,bind:args}:sql)}),exec:sql=>db.exec(sql)};}
 self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId, uid, preview } }) => {
   try {
     if (type === 'trade-detail' && (typeof cycleId !== 'string' || (!/^BTC-[A-Z]$/.test(cycleId) &&
