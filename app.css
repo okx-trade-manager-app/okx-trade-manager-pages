@@ -546,13 +546,12 @@ body {overscroll-behavior-y:none;user-select:none;-webkit-user-select:none;-webk
 .dash-track::before{content:'';position:absolute;left:50%;height:100%;border-left:1px solid #7a8793}
 .dash-fill{position:absolute;display:block;background:currentColor;height:100%;border-radius:.3rem}
 [data-page] :is(h1,h2,.trade-list){scroll-margin-bottom:5rem}
-#pull-status{position:fixed;top:env(safe-area-inset-top,0px);left:50%;transform:translateX(-50%);z-index:5;padding:.45rem .8rem;border-radius:12px;background:#242f42;color:white;pointer-events:none}
 
 html{overscroll-behavior-y:none}
 
 html,.trade-detail-body{overflow-anchor:none}
 
-/* RC1: compact data controls and direct chart/review gestures. */
+/* V1.0: compact data controls and direct chart/review gestures. */
 .data-overview {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 14px;}
 .settings-card .data-overview > div {display:flex;flex-direction:column;gap:4px;align-items:center;text-align:center;border:0;border-radius:12px;background:#f2f6fc;padding:9px 4px;}
 .settings-card .data-overview dt {font-size:.78rem;}
@@ -574,3 +573,18 @@ html,.trade-detail-body{overflow-anchor:none}
 .curve-details ol {max-height:16rem;overflow:auto;padding-inline-start:1.7rem;}
 
 .data-overview[hidden] {display:none;}
+
+/* Match touch size while retaining the native category picker. */
+.review-tag-entry {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  align-items:end;gap:.5rem .7rem;min-width:0;
+}
+.review-tag-entry label {display:grid;gap:.3rem;min-width:0;}
+.review-tag-entry :is(input,select) {
+  box-sizing:border-box;width:100%;min-width:0;height:2.75rem;
+  padding:.5rem .65rem;border:1px solid var(--border,#cbd5e1);
+  border-radius:.55rem;font-family:inherit;font-size:1rem;line-height:1.25;
+  color:inherit;background:var(--surface,#fff);margin:0;
+}
+.review-tag-entry > button {grid-column:1/-1;justify-self:start;min-height:2.75rem;}
+@media(max-width:350px){.review-tag-entry{grid-template-columns:minmax(0,1fr);}}

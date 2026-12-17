@@ -98,7 +98,11 @@ export function reviewEditor(id){
      addTag({id,name,category:cat.value},true);dirtyEditors.add(panel);input.value='';add.open=false;changed();
     }catch(e){status.textContent=e.message;}finally{addButton.disabled=false;}
    });
-   add.append(input,cat,addButton);
+   const controlsRow=element('div',undefined,'review-tag-entry');
+   const nameLabel=element('label','标签名称');nameLabel.append(input);
+   const categoryLabel=element('label','分类');categoryLabel.append(cat);
+   controlsRow.append(nameLabel,categoryLabel,addButton);
+   add.append(controlsRow);
    editor.append(tags,add,memo,details);
    const save=element('button','保存复盘','trade-control');save.type='submit';
    const remove=button('删除复盘',async()=>{
