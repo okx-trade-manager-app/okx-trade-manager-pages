@@ -1,4 +1,5 @@
 import { databaseBusy } from './database.js';
+import { syncBusy } from './okx-settings.js';
 const byId=id=>document.getElementById(id);
 const offline=byId('offline-status'), check=byId('check-update'), state=byId('update-status');
 const banner=byId('pwa-update'), apply=byId('apply-update'), feedback=byId('apply-update-status');
@@ -55,7 +56,7 @@ check.onclick=async()=>{
 apply.onclick=()=>{
   const waiting=registration?.waiting;
   if(!waiting || applying) return;
-  if(databaseBusy()) { feedback.textContent='请等当前数据库操作结束后再更新。'; return; }
+  if(databaseBusy()||syncBusy()) { feedback.textContent='请等当前数据库操作结束后再更新。'; return; }
   applying=true;
   document.documentElement.dataset.appUpdating='1';
   check.disabled=apply.disabled=true;

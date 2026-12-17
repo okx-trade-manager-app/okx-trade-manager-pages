@@ -1,12 +1,12 @@
 import { createOkxRead, instruments, algoKinds, errorText, validCredentials } from './okx-read.mjs';
-import { unlock, vaultKey, saveDevice, loadDevice, clearDevice, loadBinding, saveBinding } from './okx-vault.mjs';
+import { unlock, vaultKey, saveDevice, loadDevice, clearDevice } from './okx-vault.mjs';
 import { requestDatabase } from './db-client.js';
 import { pullPreview } from './sync-pull.mjs';
 import { localTime } from './trade-display.js';
 
 const by=id=>document.getElementById(id);
 const ui={form:by('okx-connect-form'),unlock:by('okx-unlock-form'),panel:by('okx-connection'),edit:by('okx-edit'),
-  refresh:by('okx-refresh'),retest:by('okx-retest'),proof:by('okx-binding-file'),binding:by('okx-binding-status'),remove:by('okx-remove'),status:by('okx-status'),last:by('okx-last'),
+  refresh:by('okx-refresh'),retest:by('okx-retest'),restore:by('okx-restore-sync'),newCycles:by('okx-new-cycles'),remove:by('okx-remove'),status:by('okx-status'),last:by('okx-last'),
   note:by('okx-note'),snapshot:by('okx-snapshot'),previewButton:by('okx-incremental'),preview:by('okx-preview')};
 const metaKey='okx-trade-manager:last-okx-read:v1';
 const stored=k=>{try{return localStorage.getItem(k);}catch{return null;}};
@@ -21,7 +21,10 @@ const fmtTime=t=>/^\d{13}$/.test(t??'')?localTime(Number(t), 'second'):'未提�
 const numberOf=(s)=>/^[-+]?\d+(?:\.\d+)?$/.test(s??'')?s:'未提供';
 const enabled=!!globalThis.crypto?.subtle && !!globalThis.indexedDB && isSecureContext;
 let client=null,account=null,busy=false,saved=false,lastUid=null;
-let last=Number(stored(metaKey))||0;
+let last=0,lastAttempt=0,syncReport=null,authToken=null,timer=0;
+const INTERVAL=5*60*1000;
+const scope=new URL('.',import.meta.url).pathname;
+export const syncBusy=()=>busy;
 function create(tag,value){const n=document.createElement(tag);if(value!==undefined)n.textContent=value;return n;}
 function showRows(title,rows,render){
   const wrap=create('details'); const sum=create('summary',title+' · '+rows.length+' 条');
@@ -35,9 +38,10 @@ function syncControls(){
   ui.status.textContent=client?'已连接 · 只读':saved?'已保存，待验证':legacy?'旧版配置待迁移':'未连接';
   ui.last.textContent=last?localTime(last):'尚无';
   ui.refresh.hidden=ui.previewButton.hidden=!client;
+  ui.restore.hidden=!syncReport?.hasRecovery;
   ui.retest.hidden=!saved;ui.remove.hidden=!saved&&!legacy;ui.unlock.hidden=saved||!legacy;
   ui.edit.textContent=saved||legacy?'修改连接配置':'配置专用只读密钥';
-  for(const el of ui.panel.querySelectorAll('button,input'))el.disabled=busy||!enabled||(el===ui.proof&&!client);
+  for(const el of ui.panel.querySelectorAll('button,input'))el.disabled=busy||!enabled;
 }
 async function loadSnapshot(active){
   const balance=await active.page('balance');
@@ -78,21 +82,12 @@ function paint(s){
 }
 
 function clearFields(form){for(const e of form.querySelectorAll('input'))e.value='';}
-function updateLast() {last=Date.now();try{localStorage.setItem(metaKey,String(last));}catch{}ui.last.textContent=localTime(last);}
+function updateLast() {}
 function guardedStart(){if(busy||!enabled||document.documentElement.dataset.appUpdating)return false;busy=true;syncControls();return true;}
 function finish(){busy=false;syncControls();}
 function authMessage(e){return (e?.stage==='time'?'连接阶段（OKX 公共服务及校时）：':'鉴权阶段（账户及只读权限）：')+denyText(e);}
 function wipe(c){if(c)c.key=c.secret=c.pass='';}
-function resetClient(){client?.close();client=null;account=null;}
-async function bindContext(activeAccount,proof){
-  try{
-    const ctx=await requestDatabase('sync-context',{uid:activeAccount.uid,proof});
-    ui.binding.textContent=ctx.account==='matched'?'历史账户已核对。增量仍仅预览。':
-      ctx.account==='mismatch'?'当前 OKX 账户与历史库不一致，已阻止增量预览。':
-      '历史账户待核对：需与本机历史库一致的核对文件。';
-    return ctx;
-  }catch(e){ui.binding.textContent='尚无法核对本机历史库。';throw e;}
-}
+function resetClient(){client?.close();client=null;account=null;authToken=null;}
 async function checkConnection(credentials,token){
   let candidate;
   try{
@@ -102,10 +97,11 @@ async function checkConnection(credentials,token){
     if(lastUid!==null&&lastUid!==checked.uid){ui.snapshot.replaceChildren();ui.preview.replaceChildren();last=0;
       try{localStorage.removeItem(metaKey);}catch{}}
     lastUid=checked.uid;
-    resetClient();client=candidate;account=checked;
+    resetClient();client=candidate;account=checked;authToken=token;
     try{localStorage.removeItem(vaultKey);}catch{}
-    ui.note.textContent='只读连接已通过。点击「获取最新数据」读取账户。';
-    try{await bindContext(checked,await loadBinding());}catch{}
+    ui.note.textContent='已连接。同步结果稍后显示。';
+    await loadLastSync();
+    scheduleAuto();
   }catch(e){
     candidate?.close();
     resetClient();
@@ -167,7 +163,7 @@ ui.remove.onclick=async()=>{
     resetClient();await clearDevice();
     localStorage.removeItem(vaultKey);localStorage.removeItem(metaKey);last=0;lastUid=null;saved=false;
     ui.form.hidden=true;clearFields(ui.form);clearFields(ui.unlock);ui.snapshot.replaceChildren();ui.preview.replaceChildren();
-    ui.binding.textContent='历史账户待重新核对。';
+    clearTimeout(timer);void loadLastSync();
     ui.note.textContent='已解除本机连接。如需撤销 Key，请在 OKX 操作。';
   }catch{ui.note.textContent='浏览器未确认清除，请重试。';}
   finally{finish();}
@@ -181,52 +177,72 @@ ui.refresh.onclick=async()=>{
   }catch(e){ui.note.textContent='业务数据读取：'+denyText(e)+' 已保留上次成功结果。';}
   finally{finish();}
 };
-ui.proof.onchange=async()=>{
-  const file=ui.proof.files[0];ui.proof.value='';
-  if(!file||!account||!guardedStart())return;
-  try{
-    if(file.size>8192)throw Error('invalid proof');
-    const proof=JSON.parse(await file.text()),ctx=await bindContext(account,proof);
-    if(ctx.account!=='matched')throw Error('not matched');
-    await saveBinding(proof);
-    ui.note.textContent='历史账户绑定已保存在本机。仍只提供增量预览。';
-  }catch{ui.note.textContent='核对文件、当前账户或本机历史库不能相互验证，未保存新绑定。';}
-  finally{finish();}
-};
-function paintPreview(r){
-  const lines=[create('p','临时预览：未写入本机历史库。'+(r.account==='unbound'?'本机库未绑定 OKX 账户，不确认归并。':''))];
-  const kindName={orders:'订单',fills:'成交',bills:'资金账单',algos:'策略委托'};
-  for(const inst of instruments){
-    const part=create('p',inst+'：'+Object.entries(r.counts[inst]).map(([k,c])=>kindName[k]+' 新 '+c.new+'／更新 '+c.updated+'／重叠 '+c.already+'／旧区间待核对 '+c.preBoundary).join('；'));
-    part.className='okx-row';lines.push(part);
-    const inventory=r.inventory.find(x=>x.inst===inst);
-    lines.push(create('p',!inventory?.compared?'当前仓位未能可靠对账；可能是历史覆盖或账户归属未确认。':
-      inventory.matched?'新增成交重放的仓位与 OKX 快照一致。':'新增成交与 OKX 快照不一致，不纳入已核验周期。'));
-  }
-  const status={'zero-candidate':'已闭合预览',open:'未平仓预览',pending:'待核对'};
-  lines.push(showRows('新增周期',r.cycles,c=>[c.inst,sideName[c.direction]??'方向待核对',status[c.status],
-    c.fills+' 笔成交','不含资金费净额 '+values(c.netExFunding),'已归属资金费 '+values(c.funding)].join(' · ')));
-  lines.push(showRows('各来源覆盖范围',r.coverage,c=>[c.inst,c.resource,
-    c.complete?'覆盖已检查':'范围不完整或待确认',c.pages+' 页',c.oldest?localTime(c.oldest):'无返回起点',
-    c.newest?localTime(c.newest):'无返回终点'].join(' · ')));
-  lines.push(create('p','未分配资金费 '+r.unallocatedFunding+' 笔；无效／未归属记录 '+r.rejected+'；冲突 '+r.conflicts+'。'));
-  ui.preview.replaceChildren(...lines);
+
+function renderResult(r){
+  syncReport=r??null;last=r?.at??0;
+  ui.last.textContent=last?localTime(last):'尚无';
+  ui.newCycles.textContent=r?.newCycles?String(r.newCycles.closed+r.newCycles.open)+' 笔':'尚无';
+  if(!r?.counts){ui.preview.replaceChildren();return;}
+  const c=r.counts;
+  ui.preview.replaceChildren(create('p','订单新增 '+c.orders+'、更新 '+c.updates+'；成交 '+c.fills+'；账单 '+c.bills+'；策略委托 '+c.algos+'。'),
+    create('p','保留待核对成交 '+r.pending+' 笔；未归属资金费 '+r.funding.waiting+' 笔；接口待补覆盖 '+r.coverage+' 个。'),
+    ...Object.entries(r.positions).map(([inst,state])=>create('p',inst+': '+(state==='matched'?'仓位已核对':'仓位或历史范围待核对'))));
 }
-ui.previewButton.onclick=async()=>{
-  if(!client||!account||!guardedStart())return;
-  const active=client;
+async function loadLastSync(){
+  try{renderResult(await requestDatabase('sync-last'));}catch{}
+}
+function scheduleAuto({immediate=false}={}){
+  clearTimeout(timer);
+  if(!client||document.hidden||navigator.onLine===false)return;
+  const wait=immediate?800:Math.max(800,INTERVAL-(Date.now()-Math.max(last,lastAttempt)));
+  timer=setTimeout(()=>{if(client&&!document.hidden&&navigator.onLine!==false)void runSync(false);},wait);
+}
+async function runSync(manual){
+  if(!client||!account||(!manual&&document.hidden)||navigator.onLine===false||!guardedStart())return;
+  const active=client, previously=account.uid;
   try{
-    const proof=await loadBinding(), uid=account.uid;
-    const ctx=await bindContext(account,proof);
-    if(ctx.account==='mismatch'){ui.note.textContent='当前账户与历史库不一致；未生成预览。';return;}
-    const preview=await pullPreview(active,ctx.evidence,message=>{ui.note.textContent=message;});
-    const report=await requestDatabase('stage-preview',{uid,preview,proof});
-    paintPreview(report);updateLast();ui.note.textContent='增量预览已完成；未写入手机历史数据库。';
-  }catch(e){ui.note.textContent=e?.key?denyText(e):'无法完成增量预览，请确认已导入历史库并保持网络连接。';}
-  finally{finish();}
+    await navigator.locks.request('okx-trade-manager:phone-sync:'+scope,{ifAvailable:true},async lock=>{
+      if(!lock){ui.note.textContent='另一个窗口正在同步。';return;}
+      // Recheck Read permission and the identity before any potential database write.
+      const ctx=await requestDatabase('sync-context',{uid:previously});
+      if(!ctx)throw Error('请先导入手机本地历史库。');
+      if(ctx.account==='mismatch')throw Error('当前 OKX 账户与历史库不一致；未写入。');
+      if(!manual&&ctx.last?.at&&Date.now()-ctx.last.at<INTERVAL){await loadLastSync();return;}
+      lastAttempt=Date.now();
+      ui.note.textContent='正在核对账户、读取新增交易…';
+      const checked=await active.authenticate();
+      if(active!==client||previously!==checked.uid)throw Error('OKX 账户发生变化；本次未写入。');
+      const preview=await pullPreview(active,ctx.evidence,()=>{},ctx.windows);
+      if(active!==client||document.documentElement.dataset.appUpdating||navigator.onLine===false)throw Error('本次同步已暂停，原历史库保留。');
+      const report=await requestDatabase('sync-commit',{uid:checked.uid,preview});
+      renderResult(report);
+      const t=report.newCycles.closed+report.newCycles.open;
+      ui.note.textContent=(t?'同步完成，新增 '+t+' 笔交易。':'同步完成，没有新增交易。')+
+        (report.pending?'有 '+report.pending+' 笔成交待核对。':report.coverage?' 部分旧历史范围待核对。':'');
+      window.dispatchEvent(new Event('okx-sync-database-changed'));
+    });
+  }catch(e){
+    if(e?.notReadOnly){const token=authToken;resetClient();if(token){try{saved=!await clearDevice(token);}catch{}}
+      ui.note.textContent='已拒绝非纯只读的配置，历史库未写入。';}
+    else ui.note.textContent=e?.key?denyText(e)+' 原历史库保留。':e.message;
+  }finally{lastAttempt=Date.now();finish();scheduleAuto();}
+}
+ui.previewButton.onclick=()=>runSync(true);
+ui.restore.onclick=async()=>{
+  if(!confirm('恢复会撤销最近一次同步后的本机数据库变更。确定使用同步恢复点吗？')||!guardedStart())return;
+  clearTimeout(timer);
+  try{
+    await requestDatabase('restore-sync',{replace:true});await loadLastSync();
+    ui.note.textContent='已恢复到同步前的本机数据库。';
+    window.dispatchEvent(new Event('okx-sync-database-changed'));
+  }catch(e){ui.note.textContent=e.message;}
+  finally{lastAttempt=Date.now();finish();scheduleAuto();}
 };
-window.addEventListener('pagehide',()=>{resetClient();});
+window.addEventListener('online',()=>{if(client)scheduleAuto({immediate:true});else if(saved)void fromDevice(true);});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(client)scheduleAuto();else if(saved)void fromDevice(true);}});
+window.addEventListener('okx-history-imported',()=>{void loadLastSync();if(client)scheduleAuto({immediate:true});});
+window.addEventListener('pagehide',()=>{clearTimeout(timer);resetClient();});
 window.addEventListener('pageshow',e=>{if(e.persisted){syncControls();void fromDevice(true);}});
 if(!enabled)ui.note.textContent='请在受信任的 HTTPS 地址使用新版 Chrome。';
 syncControls();
-if(enabled)void fromDevice(true);
+if(enabled){void loadLastSync();void fromDevice(true);}

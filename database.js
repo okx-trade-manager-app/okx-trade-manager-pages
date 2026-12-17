@@ -88,6 +88,7 @@ input.addEventListener('change', async () => {
     renderSummary(await requestDatabase('import', { file, replace }));
     restore.open = false;
     result.textContent = '数据库已导入。';
+    window.dispatchEvent(new Event('okx-history-imported'));
     input.disabled = false;
   } catch (error) {
     busy = false;
@@ -105,3 +106,5 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) refreshDatabase();
 });
 refreshDatabase();
+
+window.addEventListener('okx-sync-database-changed',refreshDatabase);

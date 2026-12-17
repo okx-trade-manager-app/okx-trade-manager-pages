@@ -174,38 +174,3 @@ export function stagePreview(source,stage,{uid,chunks,startPositions,endPosition
   }
   return result;
 }
-
-const utf8=new TextEncoder();
-const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
-const fromHex=value=>Uint8Array.from(value.match(/../g),b=>parseInt(b,16));
-const hash=async s=>hex(await crypto.subtle.digest('SHA-256',utf8.encode(s)));
-const verifier=Object.freeze({"key_ops":["verify"],"ext":true,"kty":"EC","x":"8tfZ8dkSwtDFalIWvmPX7yG8ciiZzymAj7qMeV525W4","y":"Vws7doX7YFwgt4inNgHrslm47ReQ8H3IXzhwaJe_R6Q","crv":"P-256"});
-const identityTables=[
-  ['orders','inst_id,ord_id,state,side,pos_side,trade_mode,price,size,filled_size,fee,created_at_ms,updated_at_ms','inst_id,ord_id'],
-  ['fills','inst_id,trade_id,ord_id,bill_id,side,pos_side,price,size,fee,fee_ccy,pnl,filled_at_ms,sub_type','inst_id,trade_id'],
-  ['bills','inst_id,bill_id,bill_type,bill_subtype,ccy,mgn_mode,balance_change,fee,pnl,funding_fee,ts_ms','inst_id,bill_id'],
-  ['trade_cycles','cycle_id,inst_id,pos_side,opened_at_ms,closed_at_ms,status,source_anchor_trade_id','cycle_id']
-];
-// This canonical identity excludes credentials, raw export payloads, labels and reviews.
-export async function historyFingerprint(db){
-  const encoded=[];
-  for(const [table,columns,order] of identityTables){
-    const select=columns.split(',').map(c=>'CAST('+c+' AS TEXT) AS '+c).join(',');
-    encoded.push([table,db.prepare('SELECT '+select+' FROM '+table+' ORDER BY '+order).all()]);
-  }
-  if(!encoded[1][1].length)throw Error('empty history');
-  return hash(JSON.stringify(encoded));
-}
-export const bindingUID=(salt,uid)=>hash('okx-trade-manager:history-account:v1:'+salt+':'+uid);
-export const bindingMessage=x=>utf8.encode(JSON.stringify(['okx-trade-manager:history-proof:v1',x.history,x.salt,x.account]));
-export async function checkHistoryProof(db,uid,proof,publicKey=verifier){
-  const format=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
-  if(!proof||proof.v!==1||!publicKey||!format(proof.history,64)||!format(proof.salt,64)||
-     !format(proof.account,64)||!format(proof.signature,128))return 'unbound';
-  try{
-    const key=await crypto.subtle.importKey('jwk',publicKey,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
-    if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,fromHex(proof.signature),bindingMessage(proof)))return 'unbound';
-    if(await historyFingerprint(db)!==proof.history)return 'unbound';
-    return await bindingUID(proof.salt,uid)===proof.account?'matched':'mismatch';
-  }catch{return 'unbound';}
-}

@@ -54,3 +54,5 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('pagehide', remember);
 if(settingsOpen) restorePanel.open=true;
 restorePanel.addEventListener('toggle',()=>{saveUI('settingsOpen',restorePanel.open);});
+
+window.addEventListener('okx-sync-database-changed',()=>{if(location.hash==='#trades'&&!document.querySelector('dialog[open]'))void loadTrades();});

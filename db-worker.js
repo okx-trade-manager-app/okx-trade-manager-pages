@@ -1,7 +1,10 @@
 import initSQLite from './vendor/sqlite/sqlite3.mjs';
 import { queryTradeDetail, queryTradeHistory } from './trade-history.mjs';
-import { localSyncContext,stagePreview,checkHistoryProof } from './sync-stage.mjs';
+import { localSyncContext,stagePreview } from './sync-stage.mjs';
 
+import { syncInfo,prepareSync,commitSync } from './sync-commit.mjs';
+
+const recovery='/before-phone-sync.sqlite';
 const filename = '/okx-trade-manager.sqlite';
 const appPath = new URL('.', self.location.href).pathname;
 const directory = '/okx-trade-manager/' + encodeURIComponent(appPath);
@@ -40,15 +43,6 @@ function readStored(read, mode = 'w') {
   }
 }
 
-async function readStoredAsync(read,mode='r') {
-  if(!pool.getFileNames().includes(filename))return null;
-  const db=new pool.OpfsSAHPoolDb(filename,mode);
-  try{
-    db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;');
-    return db.selectValue('SELECT COUNT(*) FROM sqlite_schema')?await read(db):null;
-  }finally{db.close();}
-}
-
 function validateSource(db) {
   db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;');
   const tables = new Set(db.selectValues("SELECT name FROM pragma_table_list WHERE schema='main' AND type='table'"));
@@ -70,9 +64,9 @@ function validateSource(db) {
   getSummary(db);
 }
 
-function persistDatabase(source) {
+function persistDatabase(source,targetName=filename) {
   const { capi } = sqlite;
-  const target = new pool.OpfsSAHPoolDb(filename, 'c');
+  const target = new pool.OpfsSAHPoolDb(targetName, 'c');
   try {
     target.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;');
     // SQLite's backup API commits into the single destination transactionally.
@@ -147,7 +141,7 @@ function exportStored(){
 }
 function adapter(db){return {prepare:sql=>({get:(...args)=>db.selectObject(sql,args.length?args:undefined),
   all:(...args)=>db.selectObjects(sql,args.length?args:undefined),run:(...args)=>db.exec(args.length?{sql,bind:args}:sql)}),exec:sql=>db.exec(sql)};}
-self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId, uid, preview, proof } }) => {
+self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId, uid, preview } }) => {
   try {
     if (type === 'trade-detail' && (typeof cycleId !== 'string' || (!/^BTC-[A-Z]$/.test(cycleId) &&
         (!/^[1-9]\d{0,18}$/.test(cycleId) || BigInt(cycleId) > 9223372036854775807n)))) {
@@ -163,22 +157,44 @@ self.addEventListener('message', async ({ data: { id, type, file, replace, filte
       try {
         if (type === 'import') return await importFile(file, replace);
         if (type === 'backup') return exportStored();
-        if (type === 'sync-context' || type === 'stage-preview') {
-          if (typeof uid!=='string'||!/^\d{1,30}$/.test(uid)) throw new DatabaseError('账户无法核对。');
+        if (type==='restore-sync') {
+          if(replace!==true||!pool.getFileNames().includes(recovery))throw new DatabaseError('没有可用的同步恢复点。');
+          const backup=new pool.OpfsSAHPoolDb(recovery,'r');
+          try{validateSource(backup);persistDatabase(backup);}
+          finally{backup.close();}
+          return readStored(getSummary);
+        }
+        if (['sync-context','stage-preview','sync-commit','sync-last'].includes(type)) {
+          if(type==='sync-last')return readStored(db=>({...syncInfo(adapter(db),'0').last,hasRecovery:pool.getFileNames().includes(recovery)}),'r');
+          if(typeof uid!=='string'||!/^\d{1,30}$/.test(uid))throw new DatabaseError('账户无法核对。');
+          if(!pool.getFileNames().includes(filename))throw new DatabaseError('还未导入手机本地历史库；本次未写入。');
           try {
-            const value=await readStoredAsync(async db=>{
-              const connection=adapter(db),context=localSyncContext(connection,uid);
-              const proofAccount=context.account==='unbound'&&proof?await checkHistoryProof(connection,uid,proof):'unbound';
-              if(type==='sync-context')return {...context,account:context.account==='unbound'?proofAccount:context.account};
+            if(type==='sync-context')return readStored(db=>syncInfo(adapter(db),uid),'r');
+            if(type==='stage-preview'){
               const stage=new sqlite.oo1.DB(':memory:');
-              try {return stagePreview(connection,adapter(stage),{...preview,uid},proofAccount);}
+              try{return readStored(db=>stagePreview(adapter(db),adapter(stage),{...preview,uid}),'r');}
               finally{stage.close();}
-            }, 'r');
-            if (!value)throw new DatabaseError('请先导入本机历史库，再生成增量预览。');
-            return value;
+            }
+            const plan=readStored(db=>prepareSync(adapter(db),{...preview,uid}),'r');
+            if(!plan)throw new DatabaseError('还未导入手机本地历史库。');
+            if(plan.needRecovery){
+              try{readStored(db=>{persistDatabase(db,recovery);return true;},'r');}
+              catch{throw new DatabaseError('无法创建本机同步恢复点，历史库未改。请检查可用空间。');}
+            }
+            const target=new pool.OpfsSAHPoolDb(filename,'w');
+            try{
+              target.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;');
+              const report=commitSync(adapter(target),{...preview,uid});
+              return {...report,hasRecovery:pool.getFileNames().includes(recovery)};
+            }finally{target.close();}
           }catch(e){
-            if(e?.message==='account-mismatch')throw new DatabaseError('当前 OKX 账户与本机历史库不一致；未生成预览。');
-            throw e;
+            if(e instanceof DatabaseError)throw e;
+            const reasons={'account-mismatch':'当前 OKX 账户与历史库不一致；未写入。',
+              'identity-insufficient':'订单、成交和账单的共同证据不足；保留只读，未写入历史库。',
+              'identity-conflict':'交易记录存在不可变字段冲突；保留只读，未写入历史库。',
+              'coverage-incomplete':'接口数据分页不完整；本次未写入，请稍后再试。',
+              'conflicting-response':'OKX 返回的记录出现冲突；本次未写入。'};
+            throw new DatabaseError(reasons[e.message]??(type==='sync-commit'?'本次同步未提交，原历史库保留。':'无法读取手机本地数据库。'));
           }
         }
         if (type === 'trades') return readStored(db => queryTradeHistory(db, filters), 'r');
