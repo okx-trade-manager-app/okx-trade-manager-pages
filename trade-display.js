@@ -1,4 +1,4 @@
-import { parseDecimal } from './shared/decimal.mjs';
+import { decimalText, parseDecimal } from './shared/decimal.mjs';
 
 const historicalPositionMarker = 'historical-position-verified';
 const statusLabels = {
@@ -23,6 +23,30 @@ const shanghaiTime = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 
+const shanghaiMinute = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+export function shortMoney(amount, currency) {
+  const value = parseDecimal(amount);
+  if (!value || !currency) return '数据不完整';
+  if (currency !== 'USDT') return money(amount, currency);
+  const magnitude = value.units < 0n ? -value.units : value.units;
+  let scale = 2;
+  let rounded;
+  for (;;) {
+    if (scale >= value.scale) rounded = magnitude * 10n ** BigInt(scale - value.scale);
+    else {
+      const base = 10n ** BigInt(value.scale - scale);
+      rounded = (magnitude + base / 2n) / base;
+    }
+    if (rounded || !magnitude) break;
+    scale++;
+  }
+  return (value.units > 0n ? '+' : value.units < 0n ? '−' : '') + decimalText({ units: rounded, scale }) + ' ' + currency;
+}
+
 export function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -31,7 +55,8 @@ export function element(tag, text, className) {
 }
 
 export function localTime(timestamp, precision = 'second', missing = '—') {
-  if (timestamp === null) return missing;
+  if (!Number.isFinite(timestamp)) return missing;
+  if (precision === 'minute') return shanghaiMinute.format(timestamp);
   const base = shanghaiTime.format(timestamp);
   return precision === 'millisecond' ? base + '.' + String(timestamp % 1000).padStart(3, '0') : base;
 }

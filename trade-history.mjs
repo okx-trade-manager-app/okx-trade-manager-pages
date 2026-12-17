@@ -41,7 +41,7 @@ function outcome(net) {
   return 'even';
 }
 
-export function queryTradeHistory(db, { view, instrument, direction, profit, start, end, page, sort } = {}) {
+export function queryTradeHistory(db, { view, instrument, direction, profit, start, end, page, sort, dateBasis } = {}) {
   const index = loadEvidence(db);
   const strategy = strategyEvidence(db,index);
   const cycles = db.selectObjects(`SELECT CAST(c.cycle_id AS TEXT) AS cycleId, c.inst_id AS instId,
@@ -68,9 +68,7 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
     const openedAt = validTime(cycle.openedAt);
     const closedAt = validTime(cycle.closedAt);
     if (start || end) {
-      const firstFill = cycleFills.reduce((earliest, fill) =>
-        Math.min(earliest, validTime(fill.filled_at_ms) ?? Infinity), Infinity);
-      const timestamp = openedAt ?? validTime(cycle.sourceStart) ?? validTime(firstFill);
+      const timestamp = dateBasis === 'open' ? openedAt : closedAt;
       if (timestamp === null) continue;
       const date = shanghaiDay(timestamp);
       if ((start && date < start) || (end && date > end)) continue;
@@ -87,18 +85,20 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
 
   if (view === 'strategy') for (const record of strategy.items) {
     const result=outcome(record.netWithFunding);
-    const date=validTime(record.openedAt)===null ? null : shanghaiDay(record.openedAt);
+    const dateTime=dateBasis==='open'?record.openedAt:record.closedAt;
+    const date=validTime(dateTime)===null ? null : shanghaiDay(dateTime);
     if ((instrument && record.instId!==instrument) || (direction && record.posSide!==direction) ||
         (profit && profit!==result) || ((start || end) && (!date || (start && date<start) || (end && date>end)))) continue;
     const { cycleId,instId,posSide,status,label,openedAt,closedAt,fillCount,financials,netWithFunding }=record;
     matches.push({cycleId,instId,posSide,status,label,openedAt,closedAt,fillCount,financials,netWithFunding,result,issuesJson:'[]'});
   }
   const compareTime=(a,b,asc=false)=>{
-    const l=a.openedAt, r=b.openedAt;
+    const l=view==='other'?(a.closedAt??a.openedAt):a.closedAt;
+    const r=view==='other'?(b.closedAt??b.openedAt):b.closedAt;
     if (l===null || r===null) return (l===null)-(r===null);
     return asc?l-r:r-l;
   };
-  if (sort==='oldest' || view==='strategy') matches.sort((a,b)=>compareTime(a,b,sort==='oldest'));
+  if (view!=='other' || sort==='oldest') matches.sort((a,b)=>compareTime(a,b,sort==='oldest'));
   if (sort==='profit-desc' || sort==='profit-asc') matches.sort((a,b)=>{
     const x=parseDecimal(view==='strategy'?a.netWithFunding:a.financials.net);
     const y=parseDecimal(view==='strategy'?b.netWithFunding:b.financials.net);

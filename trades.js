@@ -1,6 +1,7 @@
 import { requestDatabase } from './db-client.js';
-import { openTradeDetail } from './trade-detail.js';
-import { directionName, duration, element, instrumentName, localTime, money, tradeStatus } from './trade-display.js';
+import { afterLayout, saveAnchor, saveUI, tradeUI, useAnchor } from './ui-state.js';
+import { openTradeDetail, restoreTradeDetail } from './trade-detail.js';
+import { directionName, duration, element, instrumentName, localTime, money, shortMoney, tradeStatus } from './trade-display.js';
 
 const byId = id => document.getElementById(id);
 const filterForm = byId('trade-filters');
@@ -11,39 +12,67 @@ const previous = byId('trade-previous');
 const next = byId('trade-next');
 const buttons = document.querySelectorAll('[data-trade-view]');
 const browser = byId('trade-browser');
-let view = 'complete';
-let page = 1;
+const shell = byId('trade-filter-shell');
+let view = ['complete','strategy','other'].includes(tradeUI.view) ? tradeUI.view : 'complete';
+let page = Number.isSafeInteger(tradeUI.page) ? tradeUI.page : 1;
 let latest = 0;
+let restored = false, ready = false;
+const active = () => location.hash === '#trades' && !browser.closest('section').hidden;
+for (const [name, value] of Object.entries(tradeUI.filters ?? {})) {
+  const control = filterForm.elements.namedItem(name);
+  if (control && typeof value === 'string') control.value = value;
+}
+if (!filterForm.elements.dateBasis.value) filterForm.elements.dateBasis.value = 'close';
+function selectCategory() {
+  for (const item of buttons) item.setAttribute('aria-pressed', String(item.dataset.tradeView === view));
+}
+shell.open = tradeUI.expanded === true;
+selectCategory();
+function persist() {
+  if (!active() || !ready || !restored) return;
+  saveUI('trade', { view, page, expanded: shell.open, filters: Object.fromEntries(new FormData(filterForm)),
+    anchor: saveAnchor(list, '[data-anchor]') });
+}
+let scrollFrame;
+window.addEventListener('scroll', () => {
+  if (scrollFrame) return;
+  scrollFrame=requestAnimationFrame(() => { scrollFrame=null; persist(); });
+}, { passive: true });
+window.addEventListener('pagehide', persist);
+shell.addEventListener('toggle', persist);
+
 
 function card(record) {
   const { cycleId, instId, posSide, status, openedAt, closedAt, fillCount, financials, result, issues } = record;
-  const { ccy, net, fee, funding } = financials;
+  const { ccy, net } = financials;
   const article = element('article', undefined, 'card trade-card');
-  Object.assign(article.dataset, { cycleId, status });
+  Object.assign(article.dataset, { cycleId, status, anchor: cycleId });
   const head = element('div', undefined, 'trade-card-header');
   const identity = element('div', undefined, 'trade-identity');
   const instrument = instrumentName(instId);
   const direction = directionName(posSide);
   identity.append(element('h3', record.label ? record.label + ' · ' + instrument : instrument), element('span', direction, 'trade-direction ' + (posSide ?? '')));
   const pnl = element('div', undefined, 'trade-net ' + result);
-  pnl.append(element('span', record.label ? '净收益 · 含资金费' : '净盈亏 · 不含资金费'), element('strong', money(record.label ? record.netWithFunding : net, ccy)));
+  pnl.append(element('span', record.label ? '净收益 · 含资金费' : '净盈亏 · 不含资金费'), element('strong', shortMoney(record.label ? record.netWithFunding : net, ccy)));
   head.append(identity, pnl);
   const fields = element('dl', undefined, 'trade-fields');
   for (const [label, value] of [
-    ['开仓时间', localTime(openedAt)], ['平仓时间', localTime(closedAt)],
-    ['持仓时长', duration(openedAt, closedAt)], ['成交数量', String(fillCount)],
-    ['手续费', money(fee.amount, ccy, fee.missing)],
-    ['资金费', funding.count ? money(funding.amount, 'USDT', funding.missing) : '未分配'],
+    [record.label ? '首笔成交' : '开仓时间', localTime(openedAt, 'minute')],
+    [record.label ? '末笔成交' : '平仓时间', localTime(closedAt, 'minute')],
+    [record.label ? '成交跨度' : '持仓时长', duration(openedAt, closedAt)], ['成交笔数', String(fillCount)],
   ]) {
     const field = element('div');
     field.append(element('dt', label), element('dd', value));
     fields.append(field);
   }
-  const detail = element('button', '查看详情', 'trade-control trade-detail-trigger');
+  const detail = element('button', '›', 'trade-detail-trigger');
   detail.type = 'button';
   detail.setAttribute('aria-label', `查看详情，${instrument} ${direction}，交易周期 ${cycleId}`);
   detail.addEventListener('click', () => openTradeDetail(cycleId, detail));
-  article.append(head, element('p', record.label ? '历史成交归属已确认 · 策略类型未确认' : tradeStatus(status, issues).label, 'trade-status'), fields, detail);
+  article.append(head, fields, detail);
+  if (!record.label && (!tradeStatus(status, issues).verified || issues.some(i => i !== 'historical-position-verified'))) {
+    article.append(element('p', status === 'zero-candidate' ? '部分历史记录待核对' : tradeStatus(status, issues).label, 'trade-status'));
+  }
   return article;
 }
 
@@ -68,11 +97,12 @@ function eventEntry(row) {
   if (row.tradeId) node.append(element('p','成交 ID：'+row.tradeId,'trade-detail-hint'));
   return node;
 }
-function showFilterSummary() {
-  const selected=[...filterForm.querySelectorAll('select,input')].filter(e=>e.value && e.name!=='sort');
+function showFilterSummary(total = null) {
+  const selected=[...filterForm.querySelectorAll('select,input')].filter(e=>e.value && !['sort','dateBasis'].includes(e.name));
   byId('trade-filter-summary').textContent=selected.length
-    ? '已选 '+selected.length+' 项 · '+selected.map(e=>e.selectedOptions?.[0]?.textContent ?? e.value).join(' / ')
-    : '未筛选';
+    ? selected.length+' 项'+(total===null?'':' · '+total+' 笔')+' · '+
+      selected.map(e=>e.type==='date'?(e.name==='start'?'起 ':'止 ')+e.value:(e.selectedOptions?.[0]?.textContent ?? e.value)).join(' / ')
+    : '';
 }
 function showResults(value) {
   browser.hidden = false;
@@ -82,7 +112,6 @@ function showResults(value) {
   byId('trade-strategy').textContent = value.strategies;
   for (const [name,n] of [['other',value.other],['strategy',value.strategies]])
     document.querySelector('[data-trade-view="'+name+'"]').hidden=!n && view!==name;
-  byId('trade-basis').textContent=view==='strategy'?'策略收益含资金费，不并入普通交易。':'净盈亏不含资金费。';
   const bits=value.strategyOverview;
   const overview=byId('strategy-overview');
   overview.hidden=!bits;
@@ -104,7 +133,9 @@ function showResults(value) {
   byId('independent-count').textContent=events.length?'· '+events.length+' 项':'';
   const container=byId('independent-event-rows');
   container.replaceChildren(...events.map(eventEntry));
-  results.textContent = '筛选结果 ' + value.total + ' 条';
+  results.hidden = true;
+  list.dataset.total = value.total;
+  showFilterSummary(value.total);
   list.replaceChildren(...value.records.map(card));
   if (!value.total) list.append(element('p', '没有符合条件的交易。', 'card trade-empty'));
   page = value.page;
@@ -116,9 +147,11 @@ function showResults(value) {
 
 export async function loadTrades(scrollToResults = false) {
   const request = ++latest;
+  ready = false;
   const filters = Object.fromEntries(new FormData(filterForm));
   showFilterSummary();
   if (filters.start && filters.end && filters.start > filters.end) {
+    results.hidden = false;
     results.textContent = '开始日期须早于或等于结束日期。';
     list.replaceChildren();
     byId('trade-pagination').hidden = true;
@@ -131,11 +164,23 @@ export async function loadTrades(scrollToResults = false) {
       showMessage('尚未导入历史交易数据库。', 'settings');
       return;
     }
-    showResults(value);
-    if (scrollToResults && !browser.closest('section').hidden) {
-      results.focus({ preventScroll: true });
-      results.scrollIntoView({ block: 'start' });
+    if ((view==='other' && !value.other) || (view==='strategy' && !value.strategies)) {
+      view='complete'; page=1; selectCategory(); return loadTrades();
     }
+    showResults(value);
+    ready = true;
+    afterLayout(() => {
+      if (!active() || request !== latest) return;
+      if (!restored) {
+        restored = true;
+        useAnchor(list, tradeUI.anchor);
+        restoreTradeDetail();
+      } else if (scrollToResults) {
+        list.scrollIntoView({ block: 'start' });
+        list.querySelector('button')?.focus({ preventScroll: true });
+      }
+      persist();
+    });
   } catch {
     if (request === latest) showMessage('无法读取历史交易。', 'retry');
   }
@@ -143,13 +188,14 @@ export async function loadTrades(scrollToResults = false) {
 
 function filterChanged() {
   page = 1;
+  if (!restored) restored=true;
   loadTrades();
 }
 
 for (const button of buttons) {
   button.addEventListener('click', () => {
     view = button.dataset.tradeView;
-    for (const item of buttons) item.setAttribute('aria-pressed', String(item === button));
+    selectCategory();
     filterChanged();
   });
 }

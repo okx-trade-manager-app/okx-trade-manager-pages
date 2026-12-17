@@ -1,11 +1,15 @@
 const scope = self.registration.scope;
 const cachePrefix = 'okx-trade-manager-shell:' + scope + ':';
-const cacheName = cachePrefix + 'v7';
+const cacheName = cachePrefix + 'v8';
 const indexUrl = new URL('./index.html', scope).href;
+const integrityByPath = {"index.html":"sha256-k2zxjX0ZhQ28gakjd3HGI6kBm72Ht8Bu3lhVhaYvFig=","app.css":"sha256-AZOuWP9/OfozjNX39uLpcSPDTyl3NAjntHlLjQwf7iI=","app.js":"sha256-8Xnmw88CXMCI06nJYuMF+ET6qXxz2NbfNY/FnKka/E8=","database.js":"sha256-9ScrBi/pi4/UzTBlfL8/KSNBchWxICUWWwkMY4QCeNQ=","db-client.js":"sha256-ufHRcnbp2+sKirAUpb1tokxdFawfpUQRXtVJp52B1Gk=","db-worker.js":"sha256-GeNf/arVEnjSx01Z8S4LYWxkQRMKRx/R1zYH9wdVYfY=","ui-state.js":"sha256-UChjtOK+/Ef5SYMtZsKB/HR9OyQjgQC1dOHitfayWU8=","position-path.mjs":"sha256-O+GUtTfz5p/JkQh9CBMkFbY2e5y+Dl/hKSHv9WCqIvo=","pwa-update.js":"sha256-5+axijZgkx0+vQo36sY9xDpcPGx7O0GZKC48Ffnp3fk=","trades.js":"sha256-gwBpk5e5ul/N03wJX06XT11iFmBhzjFaSUR9Ab1dJxA=","trade-detail.js":"sha256-Qq86MpKo+fNlqw5xOg2EfXy6fP+COrSDa+x2pFzPdqY=","trade-display.js":"sha256-qjQIqaKqzmDhztYUbXyvJlW26Tdam/g68hpxLZcCpXk=","trade-history.mjs":"sha256-2qyI+5qSLpY4uycQqMNcTGDjuh/7wn5ga/U5MqzdcVg=","history-evidence.mjs":"sha256-prHGGwmQnbxeZBm/+HFUTqITMGMEDiCso6xFNcEXg+c=","shared/decimal.mjs":"sha256-+m2EWfPP4DaoATQIczZ7pWpAXzDroRX28n0I6U6EY/Y=","shared/trade-cycle-financials.mjs":"sha256-mC32JfGmMkQLV1B9xdX7e9RaCM2cGipamUfR2GN/g2U=","vendor/sqlite/sqlite3.mjs":"sha256-f2YSD1u3nQZGr4j1wnUQ7SbXMegB2W5AJNJIeN7FqGo=","vendor/sqlite/sqlite3.wasm":"sha256-EP1yezeSR1XtwSwvPq0NVBVdjy2fKr9qHvmysll+ClE=","manifest.webmanifest":"sha256-A1nnEr5cUQ3BIgS1F5Pzev7m9B5PbtmpYiX1AZGD7BI=","icons/icon-192.png":"sha256-zrPfcLShhCz2EfMaHlfKLT3kccwqUTr+sGmTeWSJGWU=","icons/icon-512.png":"sha256-wtlRCesICr9NfkkgEOXP9d4X9saP3T/9SFxOZobh/tc=","icons/icon-maskable-512.png":"sha256-kwA/BTaYF1oaDnG9fzda59Ig/zRfTQRRtG3ZcGF17ac="};
 const assets = [
   './index.html',
   './app.css',
   './app.js',
+  './ui-state.js',
+  './position-path.mjs',
+  './pwa-update.js',
   './database.js',
   './db-client.js',
   './db-worker.js',
@@ -27,7 +31,30 @@ const assets = [
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
-    await cache.addAll(assets.map(url => new Request(url, { cache: 'reload' })));
+    try {
+      await cache.addAll(assets.map(url => new Request(url, {
+        cache: 'reload', integrity: integrityByPath[url.slice(scope.length)] ?? '',
+      })));
+    } catch (error) {
+      await caches.delete(cacheName);
+      throw error;
+    }
+  })());
+});
+
+let activating = false;
+self.addEventListener('message', event => {
+  if (event.data?.type!=='activate-ready-release' || event.source?.type!=='window' ||
+      !event.source.url.startsWith(scope) || !event.ports[0]) return;
+  event.waitUntil((async()=>{
+    const windows=await self.clients.matchAll({includeUncontrolled:true,type:'window'});
+    if (activating || windows.some(client=>client.id!==event.source.id && client.url.startsWith(scope))) {
+      event.ports[0].postMessage('other-clients');
+      return;
+    }
+    activating=true;
+    event.ports[0].postMessage('activating');
+    await self.skipWaiting();
   })());
 });
 
@@ -55,6 +82,12 @@ self.addEventListener('fetch', event => {
 
   event.respondWith((async () => {
     const cache = await caches.open(cacheName);
-    return (await cache.match(asset)) ?? fetch(request);
+    const hit=await cache.match(asset);
+    if(hit) return hit;
+    // An evicted cached entry must not be replaced with bytes from another deployed version.
+    const integrity=integrityByPath[asset.slice(scope.length)];
+    if (!integrity) return fetch(request);
+    try { return await fetch(new Request(asset,{cache:'reload',integrity})); }
+    catch { return Response.error(); }
   })());
 });

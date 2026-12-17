@@ -1,4 +1,6 @@
 import './database.js';
+import './pwa-update.js';
+import { afterLayout, initialUI, saveUI } from './ui-state.js';
 import { loadTrades } from './trades.js';
 
 const pages = [...document.querySelectorAll('[data-page]')];
@@ -22,20 +24,32 @@ function showPage(moveFocus = false) {
   }
 }
 
-showPage();
-window.addEventListener('hashchange', () => showPage(true));
-
-const offlineStatus = document.querySelector('#offline-status');
-if ('serviceWorker' in navigator) {
-  const updateOfflineStatus = () => {
-    if (navigator.serviceWorker.controller) offlineStatus.textContent = '应用外壳可离线打开';
-  };
-  navigator.serviceWorker.addEventListener('controllerchange', updateOfflineStatus);
-  updateOfflineStatus();
-  navigator.serviceWorker.register('./sw.js').catch(error => {
-    offlineStatus.textContent = '离线缓存未能启用';
-    console.warn('Service Worker 注册失败', error);
-  });
-} else {
-  offlineStatus.textContent = '当前环境无法启用离线缓存';
+history.scrollRestoration='manual';
+if (!location.hash && pages.some(p=>p.dataset.page===initialUI.page)) {
+  history.replaceState(history.state,'','#'+initialUI.page);
 }
+let pagePositions={ ...initialUI.pagePositions };
+let settingsOpen=initialUI.settingsOpen===true;
+const restorePanel=document.querySelector('#database-restore');
+const route=()=>pages.find(el=>!el.hidden)?.dataset.page ?? 'home';
+function remember() {
+  const name=route();
+  if (name!=='trades') {
+    pagePositions={ ...pagePositions, [name]:scrollY };
+    saveUI('pagePositions',pagePositions);
+  }
+}
+showPage();
+saveUI('page',route());
+afterLayout(()=>{ if(route()!=='trades') window.scrollTo(0,pagePositions[route()]??0); });
+window.addEventListener('hashchange', () => {
+  if (route()===location.hash.slice(1)) return;
+  remember();
+  showPage(true);
+  const now=route();
+  saveUI('page',now);
+  if(now!=='trades') window.scrollTo(0,pagePositions[now]??0);
+});
+window.addEventListener('pagehide', remember);
+if(settingsOpen) restorePanel.open=true;
+restorePanel.addEventListener('toggle',()=>{saveUI('settingsOpen',restorePanel.open);});

@@ -9,6 +9,7 @@ const homeStatus = document.querySelector('#home-database-status');
 const details = document.querySelector('#database-details');
 const result = document.querySelector('#database-result');
 let busy = false;
+export function databaseBusy() { return busy; }
 let summary = null;
 
 function renderSummary(value) {
@@ -49,6 +50,10 @@ input.addEventListener('change', async () => {
   const [file] = input.files;
   input.value = '';
   if (!file) return;
+  if (document.documentElement.dataset.appUpdating) {
+    result.textContent = '应用正在更新，请更新后再导入。';
+    return;
+  }
   const replace = Boolean(summary);
   if (replace && !window.confirm('替换会覆盖此设备上的本地交易数据和复盘记录。确定替换吗？')) {
     result.textContent = '已取消替换。';
