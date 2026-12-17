@@ -7,7 +7,7 @@ let registration, applying=false, reloaded=false, dismissed, watchedWaiting, fai
 function refresh() {
   if (service?.controller) offline.textContent='应用外壳可离线打开';
   const waiting=service?.controller && registration?.waiting;
-  banner.hidden=!waiting || waiting===dismissed;
+  banner.hidden=waiting?.state!=='installed' || waiting===dismissed;
   if (waiting && watchedWaiting!==waiting) {
     watchedWaiting=waiting;
     waiting.addEventListener('statechange',refresh);

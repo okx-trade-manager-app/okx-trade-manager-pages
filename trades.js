@@ -25,6 +25,9 @@ for (const [name, value] of Object.entries(tradeUI.filters ?? {})) {
 if (!filterForm.elements.dateBasis.value) filterForm.elements.dateBasis.value = 'close';
 function selectCategory() {
   for (const item of buttons) item.setAttribute('aria-pressed', String(item.dataset.tradeView === view));
+  const sort = filterForm.elements.sort.options;
+  sort[0].textContent = view==='complete'?'最近平仓':view==='strategy'?'末笔成交较新':'最近周期';
+  sort[1].textContent = view==='complete'?'最早平仓':view==='strategy'?'末笔成交较早':'较早周期';
 }
 shell.open = tradeUI.expanded === true;
 selectCategory();

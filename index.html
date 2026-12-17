@@ -54,7 +54,7 @@
           <summary><strong>筛选交易</strong><span id="trade-filter-summary"></span></summary>
         <form class="trade-filters" id="trade-filters" aria-label="筛选交易">
           <div class="trade-filter-heading">
-            <span>按北京时间开仓日筛选</span>
+            <span>选择需要的条件</span>
             <button class="trade-control" type="reset">清除筛选</button>
           </div>
           <div class="trade-filter-grid">
@@ -68,7 +68,7 @@
               <option value="">全部</option><option value="profit">盈利</option><option value="loss">亏损</option>
               <option value="even">保本</option><option value="incomplete">数据不完整</option>
             </select></label>
-            <label>排序<select name="sort"><option value="">最近开仓</option><option value="oldest">最早开仓</option><option value="profit-desc">净盈亏从高到低</option><option value="profit-asc">净盈亏从低到高</option></select></label>
+            <label>排序<select name="sort"><option value="">最近平仓</option><option value="oldest">最早平仓</option><option value="profit-desc">净盈亏从高到低</option><option value="profit-asc">净盈亏从低到高</option></select></label>
             <label>日期依据<select name="dateBasis"><option value="close">平仓日期</option><option value="open">开仓日期</option></select></label>
             <label>开始日期<input name="start" type="date" aria-describedby="trade-date-hint"></label>
             <label>结束日期<input name="end" type="date" aria-describedby="trade-date-hint"></label>
