@@ -1,3 +1,4 @@
+import { quantityText,quantityUnit } from './quantity.mjs';
 import {requestDatabase} from './db-client.js';
 import {element,localTime,shortMoney,duration} from './trade-display.js';
 import {initialUI,saveUI} from './ui-state.js';
@@ -78,6 +79,7 @@ async function refreshHome(){
 }
 async function refreshStats(){
  const seq=++tick, n=by('stats-results'), f=Object.fromEntries(new FormData(sf));
+ n.replaceChildren(card('正在读取统计',element('p','正在按当前筛选计算…')));
  custom.forEach(x=>x.hidden=f.period!=='custom');
  if(f.period==='custom'&&f.start&&f.end&&f.start>f.end){n.replaceChildren(card('请检查日期',element('p','开始日期不能晚于结束日期。')));return;}
  try{
@@ -91,7 +93,7 @@ async function refreshStats(){
   const summary=card('财务概览',element('p',explanation,'trade-detail-hint'),
    list([['已实现盈亏',money(g.pnl)],['手续费',money(g.fee)],['资金费'+(f.mode==='ordinary'?'（已归属）':''),money(g.funding)],
     [f.mode==='strategy'?'净收益':'净盈亏',money(g.net)]]));
-  if(f.mode==='ordinary'&&r.fundingPending)summary.append(element('p',r.fundingPending+' 笔交易的完整资金费口径待核对。','trade-detail-hint'));
+  if(f.mode==='ordinary'&&r.fundingPending)summary.append(element('p','部分历史交易的资金费覆盖尚未核实；此处仅统计已归属金额。','trade-detail-hint'));
   if(r.ledger?.notClassified)summary.append(element('p','有 '+r.ledger.notClassified+' 条资金费未提供方向，未计入此方向筛选。','trade-detail-hint'));
   const k=card('交易表现与风险',list([['完整交易',fmt(r.count)],['盈利 / 亏损 / 保本',[r.wins,r.losses,r.even].map(fmt).join(' / ')],
     ['胜率',percent(r.winRate)],['平均盈利',money(r.avgUp)],['平均亏损',money(r.avgDown)],['盈亏比',fmt(r.payoff)],
@@ -115,12 +117,12 @@ export function refreshDashboard(page){
 }
 for(const name of ['okx-sync-database-changed','okx-history-imported'])window.addEventListener(name,()=>{const p=document.querySelector('[data-page]:not([hidden])')?.dataset.page;if(p==='stats')void refreshStats();if(p==='home')void refreshHome();});
 by('home-refresh').onclick=()=>window.dispatchEvent(new Event('okx-home-refresh'));
-function orderViews(title,rows){
+function orderViews(title,rows,at,specs){
  const d=element('details');d.append(element('summary',title+' · '+rows.length+' 条'));
  for(const r of rows){
   const entry=element('article',undefined,'dash-item');
   entry.append(element('strong',r.name+' · '+r.side+' · '+r.type),
-    list([['状态',r.state],['数量（张）',r.size],['委托价',r.price],['触发价',r.trigger],['止盈触发',r.tp],['止损触发',r.sl]]));d.append(entry);
+    list([['状态',r.state],['数量', quantityText(r.size,quantityUnit(r.instId??r.name?.split(' ')[0]+'-USDT-SWAP',specs?.[r.instId],at))],['委托价',r.price],['触发价',r.trigger],['止盈触发',r.tp],['止损触发',r.sl]]));d.append(entry);
  }
  return d;
 }
@@ -134,9 +136,9 @@ window.addEventListener('okx-home-state',({detail:s})=>{
  by('home-account').replaceChildren(list([['USDT 权益',money(s.asset.eq)],['可用余额',money(s.asset.available)],['未实现盈亏',money(s.asset.upl)]]));
  by('home-positions').replaceChildren(...(s.positions.length?s.positions.map(p=>{
   const n=element('article',undefined,'dash-item');n.append(element('strong',p.name+' · '+p.side),
-   list([['持仓（张）',p.size],['开仓均价',p.avg],['标记价格',p.mark],['杠杆',p.leverage&&p.leverage+'×'],['保证金模式',p.mode],
+   list([['持仓数量',quantityText(p.size,quantityUnit(p.instId??p.name?.split(' ')[0]+'-USDT-SWAP',s.specById?.[p.instId],s.at))],['开仓均价',p.avg],['标记价格',p.mark],['杠杆',p.leverage&&p.leverage+'×'],['保证金模式',p.mode],
     ['未实现盈亏',money(p.upl)],['未实现收益率',percent(p.roi)],...(p.liq?[['强平价格',p.liq]]:[])]));return n;
  }):[element('p','当前无持仓')]));
  by('home-orders').replaceChildren(...(s.orders.length||s.algos.length?
-  [orderViews('普通委托',s.orders),orderViews('条件／止盈止损委托',s.algos)]:[element('p','当前无委托')]));
+  [orderViews('普通委托',s.orders,s.at,s.specById),orderViews('条件／止盈止损委托',s.algos,s.at,s.specById)]:[element('p','当前无委托')]));
 });

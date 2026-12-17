@@ -108,3 +108,5 @@ window.addEventListener('pageshow', event => {
 refreshDatabase();
 
 window.addEventListener('okx-sync-database-changed',refreshDatabase);
+
+window.addEventListener('okx-reviews-changed',()=>void refreshDatabase());

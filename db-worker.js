@@ -1,5 +1,6 @@
 import initSQLite from './vendor/sqlite/sqlite3.mjs';
-import { backupSuperset } from './backup-guard.mjs';
+import { changeReview, reviewGet, reviewList, reviewCount } from './reviews.mjs';
+import { backupSuperset, reviewSuperset } from './backup-guard.mjs';
 import { queryStats } from './trade-stats.mjs';
 import { queryTradeDetail, queryTradeHistory } from './trade-history.mjs';
 import { localSyncContext,stagePreview } from './sync-stage.mjs';
@@ -24,13 +25,14 @@ let pool;
 class DatabaseError extends Error {}
 
 function getSummary(db) {
-  return db.selectObject(`SELECT
+  const summary=db.selectObject(`SELECT
     (SELECT MAX(version) FROM schema_migrations) AS version,
     (SELECT COUNT(*) FROM trade_cycles
       WHERE superseded_at_ms IS NULL AND status = 'zero-candidate') AS cycles,
     (SELECT COUNT(*) FROM fills) AS fills,
     (SELECT COUNT(*) FROM bills) AS bills,
     (SELECT COUNT(*) FROM trade_reviews) AS reviews`);
+  return {...summary,reviews:reviewCount(db)};
 }
 
 function readStored(read, mode = 'w') {
@@ -145,7 +147,7 @@ function exportStored(){
 }
 function adapter(db){return {prepare:sql=>({get:(...args)=>db.selectObject(sql,args.length?args:undefined),
   all:(...args)=>db.selectObjects(sql,args.length?args:undefined),run:(...args)=>db.exec(args.length?{sql,bind:args}:sql)}),exec:sql=>db.exec(sql)};}
-self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId, uid, preview } }) => {
+self.addEventListener('message', async ({ data: { id, type, file, replace, filters, cycleId, uid, preview, mutation } }) => {
   try {
     if (type === 'trade-detail' && (typeof cycleId !== 'string' || (!/^BTC-[A-Z]$/.test(cycleId) &&
         (!/^[1-9]\d{0,18}$/.test(cycleId) || BigInt(cycleId) > 9223372036854775807n)))) {
@@ -164,7 +166,7 @@ self.addEventListener('message', async ({ data: { id, type, file, replace, filte
         if (type==='restore-sync') {
           if(replace!==true||!pool.getFileNames().includes(recovery))throw new DatabaseError('没有可用的同步恢复点。');
           const backup=new pool.OpfsSAHPoolDb(recovery,'r');
-          try{validateSource(backup);persistDatabase(backup);}
+          try{validateSource(backup);if(!readStored(db=>reviewSuperset(db,backup),'r'))throw new DatabaseError('恢复点缺少较新的复盘或标签，未覆盖当前库。');persistDatabase(backup);}
           finally{backup.close();}
           return readStored(getSummary);
         }
@@ -200,6 +202,17 @@ self.addEventListener('message', async ({ data: { id, type, file, replace, filte
               'conflicting-response':'OKX 返回的记录出现冲突；本次未写入。'};
             throw new DatabaseError(reasons[e.message]??(type==='sync-commit'?'本次同步未提交，原历史库保留。':'无法读取手机本地数据库。'));
           }
+        }
+        if (type==='review-get') return readStored(db=>reviewGet(db,cycleId),'r');
+        if (type==='review-list') return readStored(db=>reviewList(db,filters),'r');
+        if (type==='review-change') {
+          if(!pool.getFileNames().includes(filename))throw new DatabaseError('请先导入历史数据库。');
+          const target=new pool.OpfsSAHPoolDb(filename,'w');
+          try {
+            target.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;');
+            return changeReview(target,mutation);
+          }catch(error){throw new DatabaseError(error.message);}
+          finally{target.close();}
         }
         if (type === 'stats') return readStored(db => queryStats(db, filters), 'r');
         if (type === 'trades') return readStored(db => queryTradeHistory(db, filters), 'r');

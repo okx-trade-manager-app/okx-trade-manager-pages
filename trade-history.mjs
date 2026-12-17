@@ -90,7 +90,7 @@ function outcome(net) {
   return 'even';
 }
 
-export function queryTradeHistory(db, { view, instrument, direction, profit, start, end, page, sort, dateBasis } = {}) {
+export function queryTradeHistory(db, { view, instrument, direction, profit, start, end, page, sort, dateBasis, allRecords=false } = {}) {
   const index = loadEvidence(db);
   const strategy = strategyEvidence(db,index);
   const cycles = db.selectObjects(`SELECT CAST(c.cycle_id AS TEXT) AS cycleId, c.inst_id AS instId,
@@ -161,17 +161,25 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
     complete, other, strategies:strategy.items.length,total: matches.length, page: current, pages,
     independentEvents:moneyEvents(index),
     strategyOverview:view==='strategy'?{financials:strategy.financials,sharedFunding:strategy.sharedFunding}:null,
-    records: matches.slice((current - 1) * pageSize, current * pageSize)
+    records: (allRecords ? matches : matches.slice((current - 1) * pageSize, current * pageSize))
       .map(({ issuesJson, ...record }) => ({ ...record, issues: JSON.parse(issuesJson) })),
   };
 }
 
+function recordedSpec(db,instId,at){
+ const s=db.selectObject(`SELECT contract_value AS value,contract_value_ccy AS ccy,contract_multiplier AS multiplier,
+   json_extract(raw_json,'$.effectiveFromMs') AS start,json_extract(raw_json,'$.effectiveUntilMs') AS end,
+   updated_at_ms AS observed FROM instrument_specs WHERE inst_id=?`,[instId]);
+ if(s&&Number.isFinite(at)&&((Number.isSafeInteger(s.start)&&Number.isSafeInteger(s.end)&&s.start<=at&&at<=s.end)||s.observed===at))
+  return {value:s.value,ccy:s.ccy,multiplier:s.multiplier,at};
+ return null;
+}
 export function queryTradeDetail(db, cycleId) {
   const index=loadEvidence(db);
   if (typeof cycleId==='string' && cycleId.startsWith('BTC-')) {
     const strategy=strategyEvidence(db,index);
     const item=strategy.items.find(r=>r.id===cycleId);
-    return item?{...item,isStrategy:true}:null;
+    return item?{...item,isStrategy:true,instrumentSpec:recordedSpec(db,item.instId,item.opened?.ms)}:null;
   }
   const cycle = db.selectObject(`SELECT c.inst_id AS instId, c.pos_side AS posSide, c.status,
       c.opened_at_ms,c.closed_at_ms,c.opened_at_ms AS openedAt,c.closed_at_ms AS closedAt,c.source_fill_count AS sourceCount,${gapFlag(db)} AS pendingGap,c.opened_precision, c.closed_precision, c.issues_json, i.settle_ccy
@@ -208,8 +216,9 @@ export function queryTradeDetail(db, cycleId) {
   const fundingEntries=cycleFundingEntries(db,cycleId);
   const unique=field=>{const values=[...new Set(fills.map(r=>r[field]).filter(Boolean))];return values.length===1?String(values[0]):null;};
   const verification=verifyCycle(cycle,fills,financials);
+  const instrumentSpec=recordedSpec(db,instId,cycle.opened_at_ms);
   return {
-    cycleId, instId, posSide, status, verification, leverage:fills.every(r=>parseDecimal(r.leverage)?.units>0n)?unique('leverage'):null,marginMode:unique('marginMode'),
+    cycleId, instId, posSide, status, verification,...(instrumentSpec?{instrumentSpec}:{}), leverage:fills.every(r=>parseDecimal(r.leverage)?.units>0n)?unique('leverage'):null,marginMode:unique('marginMode'),
     ...cycleFunding(cycle,financials,verification,fundingContext(db),fills.some(r=>r.synced),unique('marginMode')),
     hasR4:index.size>0, groups:evidence.groups, orderEvidence:[...evidence.orders.entries()], moneyEvents:[...evidence.money,...fundingEntries],
     opened: storedTime(cycle.opened_at_ms, cycle.opened_precision),

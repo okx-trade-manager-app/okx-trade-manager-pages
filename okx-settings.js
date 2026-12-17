@@ -6,8 +6,8 @@ import { localTime } from './trade-display.js';
 
 const by=id=>document.getElementById(id);
 const ui={form:by('okx-connect-form'),unlock:by('okx-unlock-form'),panel:by('okx-connection'),edit:by('okx-edit'),
-  refresh:by('okx-refresh'),retest:by('okx-retest'),restore:by('okx-restore-sync'),newCycles:by('okx-new-cycles'),remove:by('okx-remove'),status:by('okx-status'),last:by('okx-last'),
-  note:by('okx-note'),snapshot:by('okx-snapshot'),previewButton:by('okx-incremental'),preview:by('okx-preview')};
+  auto:by('okx-auto'),restore:by('okx-restore-sync'),restoreStatus:by('okx-restore-status'),remove:by('okx-remove'),status:by('okx-status'),last:by('okx-last'),
+  note:by('okx-note'),previewButton:by('okx-incremental')};
 const homeKey='okx-trade-manager:home-read:v1';
 const metaKey='okx-trade-manager:last-okx-read:v1';
 const stored=k=>{try{return localStorage.getItem(k);}catch{return null;}};
@@ -17,9 +17,6 @@ const sideName={long:'做多',short:'做空',net:'单向',buy:'买入',sell:'卖
 const stateName={live:'挂单中',partially_filled:'部分成交',filled:'已成交',canceled:'已撤销',effective:'已触发',
   canceled_advanced:'已撤销',order_failed:'委托失败'};
 const orderName={conditional:'条件／止盈止损',trigger:'触发委托',oco:'双向止盈止损',limit:'限价',market:'市价'};
-const values=x=>x===undefined||x===null||x===''?'未提供':String(x);
-const fmtTime=t=>/^\d{13}$/.test(t??'')?localTime(Number(t), 'second'):'未提供';
-const numberOf=(s)=>/^[-+]?\d+(?:\.\d+)?$/.test(s??'')?s:'未提供';
 const enabled=!!globalThis.crypto?.subtle && !!globalThis.indexedDB && isSecureContext;
 let client=null,account=null,busy=false,saved=false,lastUid=null;
 let last=0,lastAttempt=0,syncReport=null,authToken=null,timer=0,home=null,homeNote='',homeSyncNote='',homeBusy=false;
@@ -32,7 +29,7 @@ function clearHome(){home=null;homeNote='';homeSyncNote='';try{localStorage.remo
 function readHome(token){try{const h=JSON.parse(stored(homeKey));if(h?.token===token&&h.data?.at)home=h.data;}catch{}emitHome();}
 function num(x){return typeof x==='string'&&/^[-+]?\d+(?:\.\d+)?$/.test(x)&&Number.isFinite(Number(x))?x:null;}
 function briefOrder(r){
- return {name:r.instId?.split('-')[0]+' 永续',size:num(r.sz), side:sideName[r.posSide]??sideName[r.side]??'未知',
+ return {name:r.instId?.split('-')[0]+' 永续',instId:r.instId,size:num(r.sz), side:sideName[r.posSide]??sideName[r.side]??'未知',
   state:stateName[r.state]??'—',type:orderName[r.ordType]??'委托',price:num(r.px??r.orderPx),
   trigger:num(r.triggerPx),tp:num(r.tpTriggerPx),sl:num(r.slTriggerPx)};
 }
@@ -43,15 +40,18 @@ async function refreshHomeAccount(force=false){
  try{
   const balance=await active.page('balance'), a=balance.flatMap(x=>x.details??[]).find(x=>x.ccy==='USDT');
   const positions=[],orders=[],algos=[];
+  const specs=await active.contractSpecs().catch(()=>[]);
+  const at=Date.now();
+  const specById=Object.fromEntries(specs.filter(s=>instruments.includes(s.instId)&&s.ctType==='linear').map(s=>[s.instId,{value:s.ctVal,ccy:s.ctValCcy,multiplier:s.ctMult,at}]));
   for(const inst of instruments){
    positions.push(...await active.page('positions',inst));
    orders.push(...await active.page('ordersPending',inst,{limit:100}));
    for(const kind of algoKinds)algos.push(...await active.page('algoPending',inst,{ordType:kind,limit:100}));
   }
   if(active!==client||token!==authToken)return;
-  const data={at:Date.now(),asset:{eq:num(a?.eq),available:num(a?.availBal),upl:num(a?.upl)},
+  const data={at,specById,asset:{eq:num(a?.eq),available:num(a?.availBal),upl:num(a?.upl)},
    positions:positions.filter(r=>num(r.pos)!==null&&Number(r.pos)!==0).map(r=>({
-    name:r.instId?.split('-')[0]+' 永续',side:sideName[r.posSide]??'未知',size:num(r.pos),avg:num(r.avgPx),mark:num(r.markPx),
+    name:r.instId?.split('-')[0]+' 永续',side:sideName[r.posSide]??'未知',instId:r.instId,size:num(r.pos),avg:num(r.avgPx),mark:num(r.markPx),
     leverage:num(r.lever),mode:modeName[r.mgnMode],upl:num(r.upl),roi:num(r.uplRatio)===null?null:Number(r.uplRatio),liq:Number(r.liqPx)>0?num(r.liqPx):null
    })),orders:orders.map(briefOrder),algos:algos.map(briefOrder)};
   home=data;homeNote=(orders.length>=100||algos.length>=100)?'活动委托较多，仅显示各接口首批记录':'';
@@ -64,65 +64,20 @@ async function refreshHomeAccount(force=false){
 const INTERVAL=5*60*1000;
 const scope=new URL('.',import.meta.url).pathname;
 export const syncBusy=()=>busy;
-function create(tag,value){const n=document.createElement(tag);if(value!==undefined)n.textContent=value;return n;}
-function showRows(title,rows,render){
-  const wrap=create('details'); const sum=create('summary',title+' · '+rows.length+' 条');
-  wrap.append(sum);
-  if(!rows.length)wrap.append(create('p','当前没有可显示的记录。'));
-  else for(const row of rows){const entry=create('p',render(row));entry.className='okx-row';wrap.append(entry);}
-  return wrap;
-}
 function syncControls(){
   const legacy=!!stored(vaultKey);
   ui.status.textContent=client?'已连接 · 只读':saved?'已保存，待验证':legacy?'旧版配置待迁移':'未连接';
   ui.last.textContent=last?localTime(last):'尚无';
-  ui.refresh.hidden=ui.previewButton.hidden=!client;
+  ui.previewButton.hidden=!client&&!saved;
+  ui.auto.textContent=!client?(saved?'待连接':'未启用'):navigator.onLine===false?'离线暂停':document.hidden?'回到前台后继续':'前台自动同步已开启';
   ui.restore.hidden=!syncReport?.hasRecovery;
-  ui.retest.hidden=!saved;ui.remove.hidden=!saved&&!legacy;ui.unlock.hidden=saved||!legacy;
+  ui.remove.hidden=!saved&&!legacy;ui.unlock.hidden=saved||!legacy;
   ui.edit.textContent=saved||legacy?'修改连接配置':'配置专用只读密钥';
   for(const el of ui.panel.querySelectorAll('button,input'))el.disabled=busy||homeBusy||!enabled;
+  ui.restore.disabled=busy||homeBusy||!enabled;
   emitHome();
 }
-async function loadSnapshot(active){
-  const balance=await active.page('balance');
-  const positions=[],orders=[],algos=[],recentOrders=[],fills=[],bills=[],failures=[];
-  async function optional(name,run){try{return await run();}catch(e){failures.push(name+'：'+denyText(e));return [];}}
-  for(const inst of instruments){
-    positions.push(...await active.page('positions',inst));
-    orders.push(...await optional(inst+' 普通委托',()=>active.page('ordersPending',inst,{limit:10})));
-    for(const kind of algoKinds)algos.push(...await optional(inst+' '+orderName[kind],()=>active.page('algoPending',inst,{ordType:kind,limit:4})));
-    recentOrders.push(...await optional(inst+' 近期订单',()=>active.page('recentOrders',inst,{limit:5})));
-    fills.push(...await optional(inst+' 最新成交',()=>active.page('recentFills',inst,{limit:5})));
-    bills.push(...await optional(inst+' 最新账单',()=>active.page('recentBills',inst,{limit:5})));
-  }
-  return {balance,positions:positions.filter(p=>p.pos!==''&&Number(p.pos)!==0),orders,algos,recentOrders,fills,bills,failures};
-}
-function paint(s){
-  // Do not replace a previous complete result with a failed/partial refresh.
-  if(s.failures.length&&ui.snapshot.childElementCount) {
-    ui.note.textContent='本次有接口未读成功，已保留上次结果。'+s.failures[0];return;
-  }
-  const equity=create('p','账户总权益：'+numberOf(s.balance[0]?.totalEq)+' USD');
-  const assets=s.balance.flatMap(r=>r.details??[]).filter(r=>r.ccy==='USDT');
-  const orders=r=>[r.instId,sideName[r.posSide]??sideName[r.side]??'方向未提供',orderName[r.ordType]??'委托',
-    stateName[r.state]??'状态未提供','数量 '+numberOf(r.sz),'委托价 '+numberOf(r.px),fmtTime(r.uTime??r.cTime)].join(' · ');
-  ui.snapshot.replaceChildren(equity,create('p','本次账户数据读取：'+localTime(Date.now())),
-    showRows('USDT 资产',assets,r=>['现金余额 '+numberOf(r.cashBal),'权益 '+numberOf(r.eq),'可用余额 '+numberOf(r.availBal)].join(' · ')),
-    showRows('BTC／ETH 持仓',s.positions,r=>[r.instId,sideName[r.posSide]??'方向未提供',modeName[r.mgnMode]??'模式未提供',
-      '仓位 '+numberOf(r.pos)+' 张','均价 '+numberOf(r.avgPx),'标记价 '+numberOf(r.markPx),'未实现盈亏 '+numberOf(r.upl)+' '+values(r.ccy)].join(' · ')),
-    showRows('当前普通委托',s.orders,orders),
-    showRows('当前条件／止盈止损委托',s.algos,r=>orders(r)+' · 止盈触发 '+numberOf(r.tpTriggerPx)+' · 止损触发 '+numberOf(r.slTriggerPx)+' · 触发价 '+numberOf(r.triggerPx)),
-    showRows('近期订单',s.recentOrders,orders),
-    showRows('最新成交',s.fills,r=>[r.instId,sideName[r.side]??'方向未提供',fmtTime(r.fillTime??r.ts),
-      '成交 '+numberOf(r.fillSz)+' 张','价格 '+numberOf(r.fillPx),'手续费 '+numberOf(r.fee)+' '+values(r.feeCcy)].join(' · ')),
-    showRows('最新资金账单',s.bills,r=>[r.instId,fmtTime(r.ts),r.type==='8'?'资金费':'资金事件 '+values(r.type)+'/'+values(r.subType),
-      '金额 '+numberOf(r.balChg??r.pnl)+' '+values(r.ccy)].join(' · ')));
-  if(!s.failures.length)updateLast();
-  ui.note.textContent=s.failures.length?'初次读取有未完成接口：'+s.failures[0]:'读取完成。只是账户预览，未改手机历史库。';
-}
-
 function clearFields(form){for(const e of form.querySelectorAll('input'))e.value='';}
-function updateLast() {}
 function guardedStart(){if(busy||homeBusy||!enabled||document.documentElement.dataset.appUpdating)return false;busy=true;syncControls();return true;}
 function finish(){busy=false;syncControls();}
 function authMessage(e){return (e?.stage==='time'?'连接阶段（OKX 公共服务及校时）：':'鉴权阶段（账户及只读权限）：')+denyText(e);}
@@ -134,7 +89,7 @@ async function checkConnection(credentials,token){
     ui.note.textContent='正在连接 OKX、校时并核对只读权限…';
     candidate=await createOkxRead(credentials);
     const checked=await candidate.authenticate();
-    if(lastUid!==null&&lastUid!==checked.uid){ui.snapshot.replaceChildren();ui.preview.replaceChildren();last=0;
+    if(lastUid!==null&&lastUid!==checked.uid){last=0;
       try{localStorage.removeItem(metaKey);}catch{}}
     lastUid=checked.uid;
     readHome(token);
@@ -148,7 +103,7 @@ async function checkConnection(credentials,token){
     candidate?.close();
     resetClient();
     if(e?.notReadOnly){
-      ui.snapshot.replaceChildren();ui.preview.replaceChildren();clearHome();
+      clearHome();
       saved=!await clearDevice(token);
       if(!saved){try{localStorage.removeItem(vaultKey);localStorage.removeItem(metaKey);}catch{}last=0;}
       ui.note.textContent='已拒绝并移除不是纯只读的配置。请使用权限仅为 Read 的 Key。';
@@ -200,37 +155,20 @@ ui.unlock.onsubmit=async e=>{
   catch{ui.note.textContent='旧版口令不正确或密文无法解密；原配置未删除。可重新填写 API 配置。';finish();return;}
   await saveThenCheck(old);
 };
-ui.retest.onclick=()=>fromDevice();
 ui.remove.onclick=async()=>{
   if(!confirm('清除此浏览器保存的 OKX 凭据？历史交易数据库不受影响。')||!guardedStart())return;
   try{
     resetClient();await clearDevice();clearHome();
     localStorage.removeItem(vaultKey);localStorage.removeItem(metaKey);last=0;lastUid=null;saved=false;
-    ui.form.hidden=true;clearFields(ui.form);clearFields(ui.unlock);ui.snapshot.replaceChildren();ui.preview.replaceChildren();
+    ui.form.hidden=true;clearFields(ui.form);clearFields(ui.unlock);
     clearTimeout(timer);void loadLastSync();
     ui.note.textContent='已解除本机连接。如需撤销 Key，请在 OKX 操作。';
   }catch{ui.note.textContent='浏览器未确认清除，请重试。';}
   finally{finish();}
 };
-ui.refresh.onclick=async()=>{
-  if(!client||!guardedStart())return;
-  const active=client;ui.note.textContent='正在读取账户、仓位与委托…';
-  try{
-    const snapshot=await loadSnapshot(active);
-    paint(snapshot);
-  }catch(e){ui.note.textContent='业务数据读取：'+denyText(e)+' 已保留上次成功结果。';}
-  finally{finish();}
-};
-
 function renderResult(r){
   syncReport=r??null;last=r?.at??0;
   ui.last.textContent=last?localTime(last):'尚无';
-  ui.newCycles.textContent=r?.newCycles?String(r.newCycles.closed+r.newCycles.open)+' 笔':'尚无';
-  if(!r?.counts){ui.preview.replaceChildren();return;}
-  const c=r.counts;
-  ui.preview.replaceChildren(create('p','订单新增 '+c.orders+'、更新 '+c.updates+'；成交 '+c.fills+'；账单 '+c.bills+'；策略委托 '+c.algos+'。'),
-    create('p','保留待核对成交 '+r.pending+' 笔；未归属资金费 '+r.funding.waiting+' 笔；接口待补覆盖 '+r.coverage+' 个。'),
-    ...Object.entries(r.positions).map(([inst,state])=>create('p',inst+': '+(state==='matched'?'仓位已核对':'仓位或历史范围待核对'))));
 }
 async function loadLastSync(){
   try{renderResult(await requestDatabase('sync-last'));}catch{}
@@ -275,15 +213,15 @@ async function runSync(manual){
     homeSyncNote=e.message?.includes('不一致')?'账户与本机库不一致，未写入':'交易未完成同步，本机记录保留';
   }finally{lastAttempt=Date.now();finish();scheduleAuto();if(!manual&&homeVisible())void refreshHomeAccount();}
 }
-ui.previewButton.onclick=()=>runSync(true);
+ui.previewButton.onclick=async()=>{if(!client&&saved)await fromDevice();if(client)await runSync(true);};
 ui.restore.onclick=async()=>{
   if(!confirm('恢复会撤销最近一次同步后的本机数据库变更。确定使用同步恢复点吗？')||!guardedStart())return;
   clearTimeout(timer);
   try{
     await requestDatabase('restore-sync',{replace:true});await loadLastSync();
-    ui.note.textContent='已恢复到同步前的本机数据库。';
+    ui.restoreStatus.textContent='已恢复到同步前的本机数据库。';
     window.dispatchEvent(new Event('okx-sync-database-changed'));
-  }catch(e){ui.note.textContent=e.message;}
+  }catch(e){ui.restoreStatus.textContent=e.message;}
   finally{lastAttempt=Date.now();finish();scheduleAuto();}
 };
 window.addEventListener('online',()=>{if(client)scheduleAuto({immediate:true});else if(saved)void fromDevice(true);});
@@ -297,5 +235,5 @@ if(enabled){void loadLastSync();void fromDevice(true);}
 
 window.addEventListener('okx-home-opened',()=>{emitHome();void refreshHomeAccount();});
 window.addEventListener('okx-home-refresh',async()=>{if(!client)return;await refreshHomeAccount(true);await runSync(true);});
-window.addEventListener('offline',()=>{homeNote='离线，保留上次账户数据';emitHome();});
+window.addEventListener('offline',()=>{homeNote='离线，保留上次账户数据';syncControls();});
 window.addEventListener('online',()=>{homeNote='';if(homeVisible())void refreshHomeAccount(true);else emitHome();});

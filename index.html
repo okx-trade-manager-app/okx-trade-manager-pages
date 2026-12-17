@@ -105,11 +105,23 @@
 
     <section data-page="review" aria-labelledby="review-title" hidden>
       <h1 id="review-title" tabindex="-1">交易复盘</h1>
-      <div class="card empty-state">
-        <span class="tile-icon" aria-hidden="true"><span class="icon icon-review"></span></span>
-        <h2>交易复盘待接入</h2>
-        <p>这里将提供历史交易的复盘备注和标签。</p>
-      </div>
+      <form id="review-filters" class="card dash-card dash-filters">
+        <label>复盘状态<select name="state"><option value="">全部交易</option><option value="todo">待复盘</option><option value="done">已复盘</option></select></label>
+        <label>品种<select name="instrument"><option value="">全部</option><option value="BTC-USDT-SWAP">BTC</option><option value="ETH-USDT-SWAP">ETH</option></select></label>
+        <label>方向<select name="direction"><option value="">全部</option><option value="long">做多</option><option value="short">做空</option></select></label>
+        <label>盈亏<select name="profit"><option value="">全部</option><option value="profit">盈利</option><option value="loss">亏损</option></select></label>
+        <label>平仓日起<input type="date" name="start"></label><label>平仓日止<input type="date" name="end"></label>
+        <label>评分<select name="rating"><option value="">全部</option><option value="1">1 星</option><option value="2">2 星</option><option value="3">3 星</option><option value="4">4 星</option><option value="5">5 星</option></select></label>
+        <label>标签<select name="tag"><option value="">全部标签</option></select></label>
+        <label>搜索内容<input type="search" name="search" maxlength="120" placeholder="经验、问题或交易计划"></label>
+        <button type="submit" class="trade-control">搜索</button>
+      </form>
+      <details class="card dash-card" id="review-tags"><summary>管理复盘标签</summary>
+        <form id="review-tag-add" class="review-tag-row"><label>新标签 <input name="name" maxlength="36" required></label><button class="trade-control">新增</button></form>
+        <div id="review-tag-list"></div>
+      </details>
+      <p id="review-status" role="status"></p>
+      <div id="review-results" class="dash-layout" aria-live="polite"></div>
     </section>
 
     <section data-page="settings" aria-labelledby="settings-title" hidden>
@@ -119,7 +131,7 @@
           <h2 class="about-title"><img src="./icons/icon-192.png" width="28" height="28" alt="">应用信息</h2>
           <dl>
             <div><dt>应用名称</dt><dd>OKX Trade Manager</dd></div>
-            <div><dt>测试版本</dt><dd id="running-version">P0-09D 候选版</dd></div>
+            <div><dt>测试版本</dt><dd id="running-version">P0-09F 候选版</dd></div>
             <div><dt>离线状态</dt><dd id="offline-status" role="status">应用外壳尚未完成缓存</dd></div>
           </dl>
           <button class="trade-control" id="check-update" type="button" hidden>检查更新</button>
@@ -138,6 +150,8 @@
             <div><dt>已保存复盘</dt><dd data-db-field="reviews"></dd></div>
           </dl>
           <button id="database-export" type="button" class="trade-control" disabled>导出完整 SQLite 备份</button>
+          <button type="button" class="trade-control" id="okx-restore-sync" hidden>恢复到最近一次同步前</button>
+          <p id="okx-restore-status" class="trade-detail-hint" role="status"></p>
           <p id="backup-status" role="status" class="trade-detail-hint"></p>
           <p class="trade-detail-hint">备份含个人交易与复盘，不含 API 密钥。文件可经 USB、微信或 QQ 传输，应用不会自动上传。注意保管到达文件。</p>
           <div class="database-import">
@@ -161,17 +175,16 @@
           <p class="trade-detail-hint">仅连接 OKX Global。请用本应用专用、权限仅为 Read 的密钥。不下单、不撤单。核对账户后，只在本机同步交易数据。</p>
           <dl><div><dt>连接状态</dt><dd id="okx-status">未连接</dd></div>
           <div><dt>最近成功同步（北京时间）</dt><dd id="okx-last">尚无</dd></div>
-          <div><dt>最近新增交易</dt><dd id="okx-new-cycles">尚无</dd></div></dl>
+          <div><dt>自动同步</dt><dd id="okx-auto">未启用</dd></div></dl>
           <div class="okx-actions">
             <button type="button" id="okx-edit" class="trade-control">配置专用只读密钥</button>
-            <button type="button" id="okx-retest" class="trade-control" hidden>重新测试连接</button>
             <button type="button" id="okx-remove" class="trade-control" hidden>解除并清除本机密钥</button>
           </div>
           <form id="okx-connect-form" class="okx-form" autocomplete="off" hidden>
             <label>API Key<input id="okx-key" type="password" autocomplete="off" maxlength="160" required></label>
             <label>Secret<input id="okx-secret" type="password" autocomplete="off" maxlength="256" required></label>
             <label>OKX Passphrase<input id="okx-pass" type="password" autocomplete="off" maxlength="160" required></label>
-            <button type="submit" class="trade-control" id="okx-connect">保存并测试连接</button>
+            <button type="submit" class="trade-control" id="okx-connect">保存 API 配置</button>
           </form>
           <form id="okx-unlock-form" class="okx-form" autocomplete="off" hidden>
             <label>旧版口令（仅迁移一次，可改为重填三项 API 配置）<input id="okx-unlock-pass" type="password" autocomplete="off" minlength="12" maxlength="256" required></label>
@@ -181,12 +194,6 @@
             <button type="button" class="trade-control" id="okx-incremental" hidden>立即同步</button>
           </div>
           <p id="okx-note" class="trade-detail-hint" role="status"></p>
-          <details class="okx-results"><summary>账户只读数据及同步明细</summary>
-            <button type="button" class="trade-control" id="okx-refresh" hidden>查看账户数据</button>
-            <button type="button" class="trade-control" id="okx-restore-sync" hidden>恢复到最近一次同步前</button>
-            <div id="okx-snapshot"></div>
-            <div id="okx-preview"></div>
-          </details>
         </div>
       </div>
     </section>

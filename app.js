@@ -3,6 +3,8 @@ import './okx-settings.js';
 import './pwa-update.js';
 import {refreshDashboard} from './dashboard.js';
 import { afterLayout, initialUI, saveUI } from './ui-state.js';
+import { loadReviews } from './review-ui.js';
+import { restoreTradeDetail } from './trade-detail.js';
 import { loadTrades } from './trades.js';
 
 const pages = [...document.querySelectorAll('[data-page]')];
@@ -20,6 +22,7 @@ function showPage(moveFocus = false) {
   const heading = active.querySelector('h1');
   document.title = active === pages[0] ? 'OKX Trade Manager' : heading.textContent + ' · OKX Trade Manager';
   if (active.dataset.page === 'trades') loadTrades();
+  if(active.dataset.page==='review')void loadReviews().then(()=>{if(location.hash==='#review'){window.scrollTo(0,pagePositions['review']??0);if(history.state?.tradeDetail)restoreTradeDetail();}});
   refreshDashboard(active.dataset.page);
   if (moveFocus) {
     heading.focus({ preventScroll: true });
@@ -51,7 +54,7 @@ window.addEventListener('hashchange', () => {
   showPage(true);
   const now=route();
   saveUI('page',now);
-  if(now!=='trades') window.scrollTo(0,pagePositions[now]??0);
+  if(now!=='trades'&&now!=='review') window.scrollTo(0,pagePositions[now]??0);
 });
 window.addEventListener('pagehide', remember);
 if(settingsOpen) restorePanel.open=true;

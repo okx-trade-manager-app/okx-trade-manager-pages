@@ -1,4 +1,6 @@
 import { afterLayout, initialUI, saveAnchor, saveUI, useAnchor } from './ui-state.js';
+import { quantityUnit,quantityText,quantityNumber } from './quantity.mjs';
+import { reviewEditor,clearReviewDrafts } from './review-ui.js';
 import { positionPath } from './position-path.mjs';
 import { requestDatabase } from './db-client.js';
 import { directionName, duration, element, instrumentName, localTime, money, tradeStatus } from './trade-display.js';
@@ -57,7 +59,7 @@ function unmatched(id) {
   return id ? id + '（未匹配）' : '未匹配';
 }
 
-function fillEntry(fill, currency) {
+function fillEntry(fill, currency, qty) {
   const item = element('li');
   item.dataset.tradeId = fill.trade_id;
   if (fill.sequence !== null) item.dataset.sequence = fill.sequence;
@@ -69,8 +71,8 @@ function fillEntry(fill, currency) {
   const phase = fill.liquidation ? '强平成交' : knownOpeningOrder && effectivePhase==='add' ?
     '开仓委托的后续成交' : (phases[effectivePhase] ?? (fill.strategy ? '策略成交' : phases.unverified));
   const time = stamp(fill.time);
-  summary.append(element('strong', phase), element('span', [time, fill.size && fill.size+' 张', fill.price && '@ '+fill.price,
-    fill.move && '仓位 '+fill.move.before+' → '+fill.move.after+' 张'].filter(Boolean).join(' · ')));
+  summary.append(element('strong', phase), element('span', [time, fill.size && quantityText(fill.size,qty), fill.price && '@ '+fill.price,
+    fill.move && '仓位 '+quantityNumber(fill.move.before,qty)+' → '+quantityText(fill.move.after,qty)].filter(Boolean).join(' · ')));
   const original=element('details',undefined,'trade-original');
   original.dataset.anchor='fill-raw:'+fill.trade_id;
   original.append(element('summary','原始记录'));
@@ -80,11 +82,11 @@ function fillEntry(fill, currency) {
     ['成交方向', { buy: '买入', sell: '卖出' }[fill.side] ?? '未记录'],
     ['持仓方向', { long: '多仓', short: '空仓' }[fill.pos_side] ?? '未记录'],
     ['成交阶段', fill.evidencePhase ? phase+' · '+fill.evidencePhase.source : phase],
-    ['成交数量（张）', fill.size ?? '未记录'], ['成交价格', fill.price ?? '未记录'],
+    ['成交数量', quantityText(fill.size,qty)], ['成交价格', fill.price ?? '未记录'],
     ['手续费', money(fill.fee, fill.fee_ccy)], ['单笔已实现盈亏', money(fill.pnl, currency)],
   ]));
   original.append(fieldList([
-    ['成交 ID', fill.trade_id], ['普通订单 ID', fill.matched_order_id ?? unmatched(fill.ord_id)], ['成交类型代码', fill.sub_type ?? '未记录'],
+    ['原始成交数量（张）', fill.size ?? '未记录'], ['成交 ID', fill.trade_id], ['普通订单 ID', fill.matched_order_id ?? unmatched(fill.ord_id)], ['成交类型代码', fill.sub_type ?? '未记录'],
     ['策略委托 ID', fill.algoIds.length ? fill.algoIds.join('、') : '未匹配'],
     ['账单信息', bill ? `${bill.id} · 类型 ${bill.type ?? '未记录'} · 子类型 ${bill.subtype ?? '未记录'}`
       : unmatched(fill.bill_id)],
@@ -112,6 +114,7 @@ function eventEntry(event) {
   return details;
 }
 function groupedTimeline(detail, timeline) {
+  const qty=detail.qty;
   const fills=detail.fills.map(row=>({...row,move:detail.path?.moves.get(row.trade_id)})).sort((a,b)=>(a.time?.ms??Infinity)-(b.time?.ms??Infinity));
   const cash=detail.isStrategy ? detail.fundingEntries : detail.moneyEvents;
   const orderInfo=new Map(detail.orderEvidence ?? []);
@@ -123,7 +126,7 @@ function groupedTimeline(detail, timeline) {
     const summary=element('summary');
     summary.append(element('strong',label),element('span',text));
     const list=element('ol',undefined,'trade-fill-list');
-    list.append(...lines.map(row=>fillEntry({...row,strategy:detail.isStrategy,orderBehavior:orderInfo.get(row.ord_id)},detail.financials.ccy)));
+    list.append(...lines.map(row=>fillEntry({...row,strategy:detail.isStrategy,orderBehavior:orderInfo.get(row.ord_id)},detail.financials.ccy,qty)));
     details.append(summary);
     for (const id of new Set(lines.map(x=>x.ord_id).filter(Boolean))) {
       const order=orderInfo.get(id);
@@ -140,7 +143,7 @@ function groupedTimeline(detail, timeline) {
     const lines=fills.filter(row=>ids.has(row.trade_id) && !memberIds.has(row.trade_id));
     if (!lines.length) continue;
     const counts=Object.entries(g.counts ?? {}).filter(([k,v])=>phases[k]&&Number.isInteger(v)).map(([k,v])=>phases[k]+' '+v+' 笔').join('、');
-    const inventory=g.entireGroupVerified&&g.before!=null&&g.after!=null ? ' · 仓位 '+g.before+' → '+g.after+' 张':'';
+    const inventory=g.entireGroupVerified&&g.before!=null&&g.after!=null ? ' · 仓位 '+quantityNumber(g.before,qty)+' → '+quantityText(g.after,qty):'';
     addGroup('同秒成交组 · '+lines.length+' 笔',
       localTime(g.timestamp)+' · '+(counts||'组内阶段待核验')+inventory+'；展示顺序不代表成交先后。',lines,g.timestamp);
   }
@@ -149,11 +152,11 @@ function groupedTimeline(detail, timeline) {
       const order=orderInfo.get(id);
       const label=order?.verified && order.options?.length===1 ? (phases[order.options[0]]??'待核验')+'委托' : '同一委托';
       addGroup(label+' · '+lines.length+' 笔成交',
-        stamp(lines[0].time)+' · '+(order?.quantity ? '已核对整单 '+order.quantity+' 张':'按成交查看，未推定为多次下单'),lines,lines[0].time?.ms ?? null,id);
+        stamp(lines[0].time)+' · '+(order?.quantity ? '已核对整单 '+quantityText(order.quantity,qty):'按成交查看，未推定为多次下单'),lines,lines[0].time?.ms ?? null,id);
     } else {
       const [row]=lines;
       const raw=element('ol',undefined,'trade-fill-list');
-      raw.append(fillEntry({...row,strategy:detail.isStrategy,orderBehavior:orderInfo.get(row.ord_id)},detail.financials.ccy));
+      raw.append(fillEntry({...row,strategy:detail.isStrategy,orderBehavior:orderInfo.get(row.ord_id)},detail.financials.ccy,qty));
       entries.push({timestamp:row.time?.ms ?? null,element:raw});
     }
   }
@@ -166,6 +169,7 @@ function groupedTimeline(detail, timeline) {
 function renderDetail(detail) {
   const { cycleId, instId, posSide, status, opened, end, issues, fillCount, orderCount, financials, fills } = detail;
   detail.path = positionPath(detail);
+  detail.qty=quantityUnit(instId,detail.instrumentSpec,opened?.ms);
   const complete = status === 'zero-candidate';
   const verification = {...tradeStatus(status, issues), ...detail.verification};
   const { ccy, pnl, fee, net, funding } = financials;
@@ -191,9 +195,10 @@ function renderDetail(detail) {
     ...(detail.marginMode ? [['保证金模式',({cross:'全仓',isolated:'逐仓'})[detail.marginMode]??'未确认']] : []),
     ...(detail.path?.averages[0] ? [['开仓均价（按成交量加权）', '约 '+detail.path.averages[0]]] : []),
     ...(detail.path?.averages[1] ? [['平仓均价（按成交量加权）', '约 '+detail.path.averages[1]]] : []),
-    ...(detail.path?.peak ? [['最大持仓', detail.path.peak+' 张']] : []),
+    ...(detail.path?.peak ? [['最大持仓', quantityText(detail.path.peak,detail.qty)]] : []),
     ['成交次数', String(fillCount)], ['已关联委托', String(orderCount)],
   ]));
+  if(detail.groups?.some(group=>group.entireGroupVerified))overview.append(element('p','持仓已核对；同秒成交仅显示能确认的整组变化，不推定组内顺序。','trade-detail-hint'));
   if (verification.reasons.length) {
     const reasons = element('ul', undefined, 'trade-detail-reasons');
     reasons.append(...verification.reasons.map(issue => element('li', issue)));
@@ -219,20 +224,20 @@ function renderDetail(detail) {
   const raw=element('details',undefined,'trade-original');
   raw.dataset.anchor='original';
   raw.append(element('summary','原始记录'),fieldList([[detail.isStrategy?'策略 ID':'交易周期 ID',cycleId]]));
-  const chart=positionChart(detail.path);
+  const chart=positionChart(detail.path,detail.qty);
   groupedTimeline(detail,timeline);
-  const blocks=[amounts,overview,chart,timeline,raw];
+  const blocks=[amounts,overview,chart,timeline,reviewEditor(cycleId),raw];
   blocks.forEach((block,i)=> { block.dataset.anchor ??= 'section:'+i; });
   content.replaceChildren(...blocks);
 }
 
-function positionChart(path) {
+function positionChart(path,qty) {
   if (!path) return detailSection('持仓变化',element('p','缺少可核验的仓位序列，暂不绘图。','trade-detail-hint'));
   const ns='http://www.w3.org/2000/svg';
   const svg=document.createElementNS(ns,'svg');
   svg.setAttribute('viewBox','0 0 340 147');
   svg.setAttribute('role','img');
-  svg.setAttribute('aria-label','持仓张数随成交时间变化，虚线为无法确认组内顺序的整组变化');
+  svg.setAttribute('aria-label','持仓数量随成交时间变化，虚线为无法确认组内顺序的整组变化');
   const {points}=path;
   const high=Math.max(...points.flatMap(p=>[Number(p.before),Number(p.after)]));
   const start=points[0].time, span=points.at(-1).time-start;
@@ -252,14 +257,14 @@ function positionChart(path) {
     node.setAttribute('text-anchor',anchor); node.classList.add('position-axis-label');
     node.textContent=value; svg.append(node);
   }
-  axisText('持仓（张）',4,13,'start');
+  axisText('持仓（'+qty.unit+'）',4,13,'start');
   axisLine(61,27,61,110); axisLine(61,110,324,110);
   const yLabel=new Intl.NumberFormat('zh-CN',{notation:'compact',maximumSignificantDigits:3});
   for(const q of [high,high/2,0]) {
     const tick=y(q);
     axisLine(57,tick,61,tick);
     if(q>0) axisLine(61,tick,324,tick);
-    axisText(yLabel.format(q),52,tick+4,'end');
+    axisText(yLabel.format(Number(quantityNumber(q.toFixed(12),qty))),52,tick+4,'end');
   }
   const tickTime=ms=>localTime(ms,span<60000?'second':'minute').replace(/^\d{4}[/-]/,'');
   axisText(tickTime(start),61,130,'start');
@@ -281,19 +286,19 @@ function positionChart(path) {
     dot.setAttribute('cx',String(a)); dot.setAttribute('cy',String(c)); dot.setAttribute('r',i===peakPoint?'4':'2.5');
     dot.setAttribute('fill','currentColor');
     const label=document.createElementNS(ns,'title');
-    label.textContent=p.tag+(i===peakPoint?'（最大持仓）':'')+'：'+p.before+' → '+p.after+' 张，北京时间 '+localTime(p.time);
+    label.textContent=p.tag+(i===peakPoint?'（最大持仓）':'')+'：'+quantityNumber(p.before,qty)+' → '+quantityText(p.after,qty)+'，北京时间 '+localTime(p.time);
     dot.append(label); svg.append(dot);
   });
   const nodes=element('details',undefined,'trade-original');
   nodes.dataset.anchor='position-points';
   const steps=element('ol',undefined,'position-steps');
-  steps.append(...points.map((p,i)=>element('li',localTime(p.time)+' · '+p.tag+(i===peakPoint?'（最大持仓）':'')+' · '+p.before+' → '+p.after+' 张')));
+  steps.append(...points.map((p,i)=>element('li',localTime(p.time)+' · '+p.tag+(i===peakPoint?'（最大持仓）':'')+' · '+quantityNumber(p.before,qty)+' → '+quantityText(p.after,qty)+'')));
   nodes.append(element('summary','查看仓位节点'),steps);
-  return detailSection('持仓变化',svg,element('p',path.peak?'已核验最大持仓 '+path.peak+' 张'
+  return detailSection('持仓变化',svg,element('p',path.peak?'已核验最大持仓 '+quantityText(path.peak,qty)
     :'图中只显示可核验节点；无法确认同秒组内峰值。','trade-detail-hint'),nodes);
 }
 
-async function showTradeDetail(cycleId, trigger, restore) {
+async function showTradeDetail(cycleId, trigger, restore, openReview=false) {
   detailReady = false;
   activeId = cycleId;
   returnFocus = trigger;
@@ -323,6 +328,7 @@ async function showTradeDetail(cycleId, trigger, restore) {
     afterLayout(() => {
       if (request!==latest || !dialog.open) return;
       if (restore) useAnchor(content,restore.anchor,body);
+      if(openReview){const panel=content.querySelector('.review-editor');panel.open=true;panel.scrollIntoView({block:'start'});}
       detailReady=true;
       persistDetail();
     });
@@ -331,10 +337,10 @@ async function showTradeDetail(cycleId, trigger, restore) {
   }
 }
 
-export function openTradeDetail(cycleId, trigger) {
+export function openTradeDetail(cycleId, trigger, {review=false}={}) {
   if (dialog.open) return;
   history.pushState({ ...history.state, tradeDetail: cycleId }, '');
-  showTradeDetail(cycleId, trigger);
+  showTradeDetail(cycleId, trigger, null, review);
 }
 
 function dismiss() {
@@ -345,12 +351,13 @@ function dismiss() {
   const cycleId = activeId;
   activeId = undefined;
   dialog.close();
+  clearReviewDrafts();
   const trigger = returnFocus;
   returnFocus = undefined;
   requestAnimationFrame(() => {
-    if (dialog.open || location.hash !== '#trades') return;
+    if (dialog.open || !['#trades','#review'].includes(location.hash)) return;
     const target = trigger?.isConnected ? trigger : findTrigger(cycleId) ?? document.querySelector('#trades-title');
-    if (!target.closest('section').hidden) target.focus({ preventScroll: true });
+    if (!target.closest('section')?.hidden) target.focus({ preventScroll: true });
   });
 }
 
@@ -376,16 +383,16 @@ function findTrigger(cycleId) {
 
 function restoreFromHistory() {
   closingFromHistory = false;
-  const cycleId = location.hash === '#trades' ? history.state?.tradeDetail : undefined;
+  const cycleId = ['#trades','#review'].includes(location.hash) ? history.state?.tradeDetail : undefined;
   if (!cycleId) dismiss();
   else if (cycleId !== activeId) showTradeDetail(cycleId, findTrigger(cycleId));
 }
 window.addEventListener('popstate', restoreFromHistory);
 window.addEventListener('hashchange', () => {
-  if (location.hash !== '#trades') dismiss();
+  if (!['#trades','#review'].includes(location.hash)) dismiss();
 });
 export function restoreTradeDetail() {
-  if (dialog.open || location.hash!=='#trades') return;
+  if (dialog.open || !['#trades','#review'].includes(location.hash)) return;
   const id=history.state?.tradeDetail ?? savedDetail?.id;
   if (typeof id!=='string' || !id || id.length>120) return;
   if (history.state?.tradeDetail!==id) history.pushState({ ...history.state, tradeDetail:id },'');

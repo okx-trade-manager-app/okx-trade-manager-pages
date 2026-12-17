@@ -110,5 +110,6 @@ export async function createOkxRead(credentials,{fetcher=globalThis.fetch, wait=
     }
     return request('/api/v5/'+routes[kind]+'?'+p,true);
   }
-  return {authenticate,page,close(){rootAbort.abort();h=null;uid=null;key=pass='';}};
+  const contractSpecs=()=>request('/api/v5/public/instruments?instType=SWAP',false);
+  return {authenticate,page,contractSpecs,close(){rootAbort.abort();h=null;uid=null;key=pass='';}};
 }

@@ -1,0 +1,116 @@
+import {queryTradeHistory,queryTradeDetail} from './trade-history.mjs';
+import {parseDecimal,addDecimals,decimalZero,decimalText} from './shared/decimal.mjs';
+
+export const fields={entry:'开仓原因',exit:'平仓原因',plan:'交易计划',execution:'执行情况',good:'做得好的地方',problem:'存在的问题',improve:'改进方向'};
+const table=(db,name)=>!!db.selectValue('SELECT 1 FROM sqlite_schema WHERE type=? AND name=?',['table',name]);
+const ref=id=>typeof id==='string'&&(/^(?:[1-9]\d{0,18}|BTC-[AB])$/.test(id));
+function init(db){
+ db.exec(`CREATE TABLE IF NOT EXISTS phone_reviews (
+   ref TEXT PRIMARY KEY, body TEXT NOT NULL CHECK(json_valid(body)), rating INTEGER CHECK(rating BETWEEN 1 AND 5),
+   deleted INTEGER NOT NULL CHECK(deleted IN (0,1)), updated_at_ms INTEGER NOT NULL) STRICT;
+ CREATE TABLE IF NOT EXISTS phone_strategy_tags (
+   ref TEXT NOT NULL REFERENCES phone_reviews(ref), tag_id INTEGER NOT NULL REFERENCES tags,
+   PRIMARY KEY(ref,tag_id)) STRICT;
+ CREATE TABLE IF NOT EXISTS phone_tag_changes (
+   tag_id INTEGER PRIMARY KEY, deleted INTEGER NOT NULL CHECK(deleted IN (0,1)), updated_at_ms INTEGER NOT NULL) STRICT;`);
+}
+function tagRows(db){return db.selectObjects('SELECT CAST(tag_id AS TEXT) AS id,name,kind FROM tags ORDER BY name COLLATE NOCASE,tag_id');}
+function reviews(db){
+ const out=new Map();
+ for(const r of db.selectObjects('SELECT CAST(cycle_id AS TEXT) AS ref,strategy,reason,lessons,notes FROM trade_reviews')){
+   out.set(r.ref,{body:{entry:r.reason??'',improve:r.lessons??''},legacy:[r.strategy,r.notes].filter(Boolean),rating:null,hasReview:true,tags:[]});
+ }
+ if(table(db,'phone_reviews'))for(const r of db.selectObjects('SELECT * FROM phone_reviews')){
+   const legacy=out.get(r.ref)?.legacy??[];
+   if(r.deleted){out.delete(r.ref);continue;}
+   out.set(r.ref,{body:JSON.parse(r.body),legacy,rating:r.rating,hasReview:true,tags:[]});
+ }
+ const links=db.selectObjects('SELECT CAST(cycle_id AS TEXT) AS ref, CAST(tag_id AS TEXT) AS id FROM trade_cycle_tags');
+ if(table(db,'phone_strategy_tags'))links.push(...db.selectObjects('SELECT ref, CAST(tag_id AS TEXT) AS id FROM phone_strategy_tags'));
+ for(const {ref,id} of links){
+   if(!out.has(ref))out.set(ref,{body:{},legacy:[],rating:null,hasReview:false,tags:[]});
+   out.get(ref).tags.push(id);
+ }
+ return out;
+}
+const empty=()=>({body:{},legacy:[],rating:null,hasReview:false,tags:[]});
+export function reviewGet(db,id){
+ if(!ref(id))throw Error('无效的复盘对象。');
+ return {review:reviews(db).get(id)??empty(),tags:tagRows(db)};
+}
+function tally(rows){
+ let sum=decimalZero,wins=0,priced=0;
+ for(const r of rows){const x=parseDecimal(r.net);if(!x)continue;priced++;if(x.units>0n)wins++;sum=addDecimals(sum,x);}
+ return {count:rows.length,winRate:priced?wins/priced:null,net:priced===rows.length&&priced?decimalText(sum):null};
+}
+export function reviewList(db,{instrument='',direction='',profit='',start='',end='',state='',rating='',tag='',search='',page=1}={}){
+ const items=[];
+ for(const view of ['ordinary','strategy']) {
+  items.push(...queryTradeHistory(db,{view,instrument,direction,profit,start,end,allRecords:true}).records);
+ }
+ const index=reviews(db),tags=tagRows(db);
+ const eligible=items.map(r=>{const v=index.get(r.cycleId)??empty();
+  return {id:r.cycleId,inst:r.instId,side:r.posSide,opened:r.openedAt,closed:r.closedAt,label:r.label??null,
+   net:r.label?r.netWithFunding:r.financials.net,ccy:r.financials.ccy,...v};
+ }).sort((a,b)=>(b.closed??0)-(a.closed??0));
+ const filtered=eligible.filter(r=>(!state||r.hasReview===(state==='done'))&&(!rating||r.rating===Number(rating))&&
+   (!tag||r.tags.includes(tag))&&(!search||[...Object.values(r.body),...r.legacy,...r.tags.map(id=>tags.find(t=>t.id===id)?.name??'')]
+      .some(t=>t.toLocaleLowerCase().includes(String(search).trim().toLocaleLowerCase()))));
+ const pages=Math.max(1,Math.ceil(filtered.length/20)),current=Math.max(1,Math.min(Number(page)||1,pages));
+ return {records:filtered.slice((current-1)*20,current*20).map(({body,legacy,...r})=>r),pages,page:current,total:filtered.length,
+   reviewed:eligible.filter(r=>r.hasReview).length,count:eligible.length,tags,
+   byTag:tags.map(t=>({...t,...tally(filtered.filter(r=>r.tags.includes(t.id)))})).filter(r=>r.count),
+   byRating:[1,2,3,4,5].map(rating=>({rating,...tally(filtered.filter(r=>r.rating===rating))})).filter(r=>r.count)};
+}
+function stamp(db){
+ const last=db.selectValue(`SELECT MAX(t) FROM (SELECT MAX(updated_at_ms) t FROM phone_reviews UNION ALL
+  SELECT MAX(updated_at_ms) FROM phone_tag_changes UNION ALL SELECT MAX(updated_at_ms) FROM trade_reviews)`)??0;
+ return Math.max(Date.now(),last+1);
+}
+export function changeReview(db,{action,id,body={},rating=null,tags=[],name}){
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  init(db);
+  const now=stamp(db);
+  if(['save','delete'].includes(action)){
+   if(!ref(id)||!queryTradeDetail(db,id))throw Error('找不到该交易。');
+   const strategy=id.startsWith('BTC-');
+   const allowed=new Set(tagRows(db).map(t=>t.id)), selected=[...new Set(tags)];
+   if(selected.some(t=>!allowed.has(t)))throw Error('标签已变化，请重新打开后再保存。');
+   const values=Object.fromEntries(Object.keys(fields).map(k=>[k,String(body[k]??'').trim().slice(0,4000)]));
+   if(rating!==null&&(!Number.isInteger(rating)||rating<1||rating>5))throw Error('评分应为 1 到 5 星。');
+   if(action==='save'&&!Object.values(values).some(Boolean)&&rating===null&&!selected.length&&!reviews(db).get(id)?.hasReview)
+    throw Error('填一项备注、评分或标签即可保存。');
+   const deleted=action==='delete';
+   db.exec({sql:`INSERT INTO phone_reviews VALUES(?,?,?,?,?) ON CONFLICT(ref) DO UPDATE SET
+     body=excluded.body,rating=excluded.rating,deleted=excluded.deleted,updated_at_ms=excluded.updated_at_ms`,
+     bind:[id,JSON.stringify(deleted?{}:values),deleted?null:rating,Number(deleted),now]});
+   const links=strategy?'phone_strategy_tags':'trade_cycle_tags',column=strategy?'ref':'cycle_id';
+   db.exec({sql:`DELETE FROM ${links} WHERE ${column}=?`,bind:[id]});
+   if(!deleted)for(const tag of selected)db.exec({sql:`INSERT INTO ${links} VALUES(?,?)`,bind:[id,tag]});
+   if(!strategy){
+    if(deleted)db.exec({sql:'DELETE FROM trade_reviews WHERE cycle_id=?',bind:[id]});
+    else db.exec({sql:`INSERT INTO trade_reviews(cycle_id,reason,lessons,updated_at_ms) VALUES(?,?,?,?)
+      ON CONFLICT(cycle_id) DO UPDATE SET reason=excluded.reason,lessons=excluded.lessons,updated_at_ms=excluded.updated_at_ms`,
+      bind:[id,values.entry||null,values.improve||null,now]});
+   }
+  }else if(['tag-add','tag-edit','tag-delete'].includes(action)){
+   const known=tagRows(db);
+   if(action!=='tag-add'&&!known.some(t=>t.id===id))throw Error('找不到该标签。');
+   if(action==='tag-delete'){
+    for(const table of ['trade_cycle_tags','phone_strategy_tags','tags'])db.exec({sql:'DELETE FROM '+table+' WHERE tag_id=?',bind:[id]});
+   }else{
+    name=String(name??'').trim();
+    if(!name||name.length>36||known.some(t=>t.id!==id&&t.name.toLocaleLowerCase()===name.toLocaleLowerCase()))throw Error('请输入未使用的标签名称（最多 36 字）。');
+    if(action==='tag-add'){
+     id=String(db.selectValue('SELECT MAX(id)+1 FROM (SELECT 0 id UNION ALL SELECT tag_id FROM tags UNION ALL SELECT tag_id FROM phone_tag_changes)'));
+     db.exec({sql:"INSERT INTO tags(tag_id,name,kind) VALUES(?,?,'custom')",bind:[id,name]});
+    }else db.exec({sql:'UPDATE tags SET name=? WHERE tag_id=?',bind:[name,id]});
+   }
+   db.exec({sql:'INSERT OR REPLACE INTO phone_tag_changes VALUES(?,?,?)',bind:[id,Number(action==='tag-delete'),now]});
+  }else throw Error('未知的复盘操作。');
+  db.exec('COMMIT');return true;
+ }catch(e){db.exec('ROLLBACK');throw e;}
+}
+
+export const reviewCount=db=>[...reviews(db).values()].filter(r=>r.hasReview).length;

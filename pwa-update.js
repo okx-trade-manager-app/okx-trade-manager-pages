@@ -1,3 +1,4 @@
+import { reviewBusy } from './review-ui.js';
 import { databaseBusy } from './database.js';
 import { syncBusy } from './okx-settings.js';
 const byId=id=>document.getElementById(id);
@@ -56,7 +57,7 @@ check.onclick=async()=>{
 apply.onclick=()=>{
   const waiting=registration?.waiting;
   if(!waiting || applying) return;
-  if(databaseBusy()||syncBusy()) { feedback.textContent='请等当前数据库操作结束后再更新。'; return; }
+  if(databaseBusy()||syncBusy()||reviewBusy()) { feedback.textContent='请等当前数据库操作结束后再更新。'; return; }
   applying=true;
   document.documentElement.dataset.appUpdating='1';
   check.disabled=apply.disabled=true;
