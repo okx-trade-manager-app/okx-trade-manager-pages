@@ -14,8 +14,11 @@ const browser = byId('trade-browser');
 const shell = byId('trade-filter-shell');
 let view = ['complete','strategy','other'].includes(tradeUI.view) ? tradeUI.view : 'complete';
 let page = Number.isSafeInteger(tradeUI.page) ? tradeUI.page : 1;
-let latest = 0;
-let restored = false, ready = false;
+let latest = 0,pages=1,pendingRefresh=false,currentAnchor=tradeUI.anchor;
+const size=byId('trade-page-size'),jump=byId('trade-jump'),first=byId('trade-first'),last=byId('trade-last');
+size.value=String([20,50,100].includes(Number(tradeUI.limit))?tradeUI.limit:50);
+let restored = false, ready = false, renderedKey=null;
+const selectionKey=()=>JSON.stringify([view,page,Number(size.value),Object.fromEntries(new FormData(filterForm))]);
 const active = () => location.hash === '#trades' && !browser.closest('section').hidden;
 for (const [name, value] of Object.entries(tradeUI.filters ?? {})) {
   const control = filterForm.elements.namedItem(name);
@@ -30,17 +33,19 @@ function selectCategory() {
 }
 shell.open = tradeUI.expanded === true;
 selectCategory();
-function persist() {
-  if (!active() || !ready || !restored) return;
-  saveUI('trade', { view, page, expanded: shell.open, filters: Object.fromEntries(new FormData(filterForm)),
-    anchor: saveAnchor(list, '[data-anchor]') });
+function persist(force=false) {
+  if (!active() || !restored || (!ready&&(!force||renderedKey!==selectionKey())) || document.documentElement.dataset.appUpdating) return;
+  currentAnchor=saveAnchor(list, '[data-anchor]');
+  saveUI('trade', { view, page, limit:Number(size.value), expanded: shell.open, filters: Object.fromEntries(new FormData(filterForm)),
+    anchor: currentAnchor });
 }
 let scrollFrame;
 window.addEventListener('scroll', () => {
   if (scrollFrame) return;
   scrollFrame=requestAnimationFrame(() => { scrollFrame=null; persist(); });
 }, { passive: true });
-window.addEventListener('pagehide', persist);
+window.addEventListener('pagehide',()=>persist(true));
+window.addEventListener('okx-before-update',()=>persist(true));
 shell.addEventListener('toggle', persist);
 
 
@@ -71,7 +76,10 @@ function card(record) {
   detail.type = 'button';
   detail.setAttribute('aria-label', `查看详情，${instrument} ${direction}，交易周期 ${cycleId}`);
   detail.addEventListener('click', () => openTradeDetail(cycleId, detail));
-  article.append(head, fields, detail);
+  const review=element('button',record.reviewed?'已复盘 · 修改':'未复盘 · 新增','trade-control trade-review-trigger');
+  review.type='button';
+  review.onclick=e=>{e.stopPropagation();openTradeDetail(cycleId,review,{review:true});};
+  article.append(head, fields, detail,review);
   if (!record.label && !(record.verification?.verified ?? tradeStatus(status,issues).verified)) {
     article.append(element('p', status === 'zero-candidate' ? '交易记录待核对' : tradeStatus(status, issues).label, 'trade-status'));
   }
@@ -135,7 +143,9 @@ function showResults(value) {
   showFilterSummary(value.total);
   list.replaceChildren(...value.records.map(card));
   if (!value.total) list.append(element('p', '没有符合条件的交易。', 'card trade-empty'));
-  page = value.page;
+  page = value.page;pages=value.pages;
+  jump.elements.page.max=String(pages);jump.elements.page.value=String(page);
+  first.disabled=page===1;last.disabled=page===pages;
   byId('trade-pagination').hidden = !value.total;
   byId('trade-page').textContent = `第 ${page} / ${value.pages} 页`;
   previous.disabled = page === 1;
@@ -144,6 +154,7 @@ function showResults(value) {
 
 export async function loadTrades(scrollToResults = false) {
   const request = ++latest;
+  const anchor=!scrollToResults?currentAnchor:null;
   ready = false;
   const filters = Object.fromEntries(new FormData(filterForm));
   showFilterSummary();
@@ -155,7 +166,7 @@ export async function loadTrades(scrollToResults = false) {
     return;
   }
   try {
-    const value = await requestDatabase('trades', { filters: { ...filters, view, page } });
+    const value = await requestDatabase('trades', { filters: { ...filters, view, page,limit:Number(size.value),anchor:anchor?.id } });
     if (request !== latest) return;
     if (!value) {
       showMessage('尚未导入历史交易数据库。', 'settings');
@@ -164,20 +175,28 @@ export async function loadTrades(scrollToResults = false) {
     if ((view==='other' && !value.other) || (view==='strategy' && !value.strategies)) {
       view='complete'; page=1; selectCategory(); return loadTrades();
     }
+    const position=restored&&!scrollToResults&&renderedKey===selectionKey()?saveAnchor(list,'[data-anchor]'):anchor;
     showResults(value);
-    ready = true;
-    afterLayout(() => {
-      if (!active() || request !== latest) return;
-      if (!restored) {
-        restored = true;
-        useAnchor(list, tradeUI.anchor);
+    renderedKey=selectionKey();
+    if(!active())return;
+    const firstRender=!restored;
+    if(firstRender&&!scrollToResults){
+      afterLayout(()=>{
+        if(!active()||request!==latest)return;
+        useAnchor(list,position);
+        ready=restored=true;
+        persist();
         restoreTradeDetail();
-      } else if (scrollToResults) {
-        list.scrollIntoView({ block: 'start' });
-        list.querySelector('button')?.focus({ preventScroll: true });
-      }
-      persist();
-    });
+      });
+      return;
+    }
+    if (scrollToResults) {
+      list.scrollIntoView({ block: 'start',behavior:'instant' });
+      list.querySelector('button')?.focus({ preventScroll: true });
+    } else if(position)useAnchor(list,position);
+    ready = restored = true;
+    persist();
+    if(firstRender)restoreTradeDetail();
   } catch {
     if (request === latest) showMessage('无法读取历史交易。', 'retry');
   }
@@ -185,6 +204,7 @@ export async function loadTrades(scrollToResults = false) {
 
 function filterChanged() {
   page = 1;
+  currentAnchor=null;
   if (!restored) restored=true;
   loadTrades();
 }
@@ -199,6 +219,19 @@ for (const button of buttons) {
 filterForm.addEventListener('change', filterChanged);
 filterForm.addEventListener('reset', () => queueMicrotask(filterChanged));
 filterForm.addEventListener('submit', event => event.preventDefault());
-previous.addEventListener('click', () => { page -= 1; loadTrades(true); });
-next.addEventListener('click', () => { page += 1; loadTrades(true); });
+previous.addEventListener('click', () => go(page-1));
+next.addEventListener('click', () => go(page+1));
 byId('trade-retry').addEventListener('click', () => loadTrades());
+
+function go(n){page=Math.max(1,Math.min(pages,n));currentAnchor=null;void loadTrades(true);}
+first.onclick=()=>go(1);last.onclick=()=>go(pages);
+jump.onsubmit=e=>{e.preventDefault();const n=Number(jump.elements.page.value);if(Number.isInteger(n))go(n);};
+size.onchange=()=>go(1);
+for(const name of ['okx-sync-database-changed','okx-reviews-changed','okx-history-imported'])window.addEventListener(name,()=>{
+ if(!active())return;
+ if(document.querySelector('dialog[open]'))pendingRefresh=true;
+ else void loadTrades();
+});
+document.querySelector('#trade-detail').addEventListener('close',()=>{
+ if(active()&&pendingRefresh){pendingRefresh=false;void loadTrades();}
+});

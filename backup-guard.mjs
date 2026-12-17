@@ -6,12 +6,19 @@ function revisionMap(db,table,id){
  return new Map((has(db,table)?records(db,table):[]).map(r=>[String(r[id]),r]));
 }
 export function reviewSuperset(current,candidate){
- for(const [table,id] of [['phone_reviews','ref'],['phone_tag_changes','tag_id']]){
+ for(const [table,id] of [['phone_reviews','ref'],['phone_tag_changes','tag_id'],['phone_tag_categories','id']]){
   const next=revisionMap(candidate,table,id);
   for(const [key,r] of revisionMap(current,table,id)){
    const n=next.get(key);
    if(!n||n.updated_at_ms<r.updated_at_ms||(n.updated_at_ms===r.updated_at_ms&&!same(n,r)))return false;
   }
+ }
+ const newMeta=revisionMap(candidate,'phone_tag_meta','tag_id');
+ for(const [id,row] of revisionMap(current,'phone_tag_meta','tag_id')){
+  const next=newMeta.get(id),a=revisionMap(current,'phone_tag_changes','tag_id').get(id),b=revisionMap(candidate,'phone_tag_changes','tag_id').get(id);
+  if(next&&(next.used_at_ms??0)>=(row.used_at_ms??0)&&next.category===row.category)continue;
+  if(b&&(b.updated_at_ms>(a?.updated_at_ms??0))&&(b.deleted||(next&&(next.used_at_ms??0)>=(row.used_at_ms??0))))continue;
+  return false;
  }
  const tagChanges=revisionMap(candidate,'phone_tag_changes','tag_id');
  const reviewChanges=revisionMap(candidate,'phone_reviews','ref');

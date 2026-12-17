@@ -26,13 +26,14 @@ let closingFromHistory = false;
 let detailReady = false;
 const savedDetail = initialUI.detail;
 function persistDetail() {
-  if (!dialog.open || !detailReady || !activeId) return;
+  if (!dialog.open || !detailReady || !activeId || document.documentElement.dataset.appUpdating) return;
   saveUI('detail', { id: activeId, anchor: saveAnchor(content, '[data-anchor]', body),
     expanded: [...content.querySelectorAll('details[data-anchor][open]')].map(el=>el.dataset.anchor) });
 }
 body.addEventListener('scroll', persistDetail, {passive:true});
 content.addEventListener('toggle', persistDetail, true);
 window.addEventListener('pagehide', persistDetail);
+window.addEventListener('okx-before-update',persistDetail);
 
 
 function fieldList(fields, className = 'trade-detail-fields') {
@@ -226,7 +227,7 @@ function renderDetail(detail) {
   raw.append(element('summary','原始记录'),fieldList([[detail.isStrategy?'策略 ID':'交易周期 ID',cycleId]]));
   const chart=positionChart(detail.path,detail.qty);
   groupedTimeline(detail,timeline);
-  const blocks=[amounts,overview,chart,timeline,reviewEditor(cycleId),raw];
+  const blocks=[amounts,reviewEditor(cycleId),overview,chart,timeline,raw];
   blocks.forEach((block,i)=> { block.dataset.anchor ??= 'section:'+i; });
   content.replaceChildren(...blocks);
 }
@@ -325,13 +326,14 @@ async function showTradeDetail(cycleId, trigger, restore, openReview=false) {
       const expanded=new Set(restore.expanded ?? []);
       for (const node of content.querySelectorAll('details[data-anchor]')) node.open=expanded.has(node.dataset.anchor);
     }
-    afterLayout(() => {
+    const settle=()=>{
       if (request!==latest || !dialog.open) return;
       if (restore) useAnchor(content,restore.anchor,body);
       if(openReview){const panel=content.querySelector('.review-editor');panel.open=true;panel.scrollIntoView({block:'start'});}
       detailReady=true;
       persistDetail();
-    });
+    };
+    if(restore)afterLayout(settle);else settle();
   } catch (error) {
     if (request === latest) message.textContent = error.message || '无法读取交易详情。';
   }

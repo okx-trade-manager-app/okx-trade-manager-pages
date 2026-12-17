@@ -1,4 +1,5 @@
 import initSQLite from './vendor/sqlite/sqlite3.mjs';
+import {loadEvidence,strategyEvidence} from './history-evidence.mjs';
 import { changeReview, reviewGet, reviewList, reviewCount } from './reviews.mjs';
 import { backupSuperset, reviewSuperset } from './backup-guard.mjs';
 import { queryStats } from './trade-stats.mjs';
@@ -32,7 +33,7 @@ function getSummary(db) {
     (SELECT COUNT(*) FROM fills) AS fills,
     (SELECT COUNT(*) FROM bills) AS bills,
     (SELECT COUNT(*) FROM trade_reviews) AS reviews`);
-  return {...summary,reviews:reviewCount(db)};
+  return {...summary,reviews:reviewCount(db),strategies:strategyEvidence(db,loadEvidence(db)).items.length};
 }
 
 function readStored(read, mode = 'w') {

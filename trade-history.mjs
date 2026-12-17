@@ -90,7 +90,13 @@ function outcome(net) {
   return 'even';
 }
 
-export function queryTradeHistory(db, { view, instrument, direction, profit, start, end, page, sort, dateBasis, allRecords=false } = {}) {
+export function queryTradeHistory(db, { view, instrument, direction, profit, start, end, page, sort, dateBasis, allRecords=false, reviewState='', limit=20, anchor } = {}) {
+  const reviewed=new Set(db.selectObjects('SELECT CAST(cycle_id AS TEXT) id FROM trade_reviews').map(r=>r.id));
+  if(table(db,'phone_reviews'))for(const r of db.selectObjects('SELECT ref,deleted FROM phone_reviews')) {
+    if(r.deleted)reviewed.delete(r.ref);else reviewed.add(r.ref);
+  }
+  const pageSize=[20,50,100].includes(Number(limit))?Number(limit):20;
+  const keep=id=>!reviewState||(reviewState==='done')===reviewed.has(id);
   const index = loadEvidence(db);
   const strategy = strategyEvidence(db,index);
   const cycles = db.selectObjects(`SELECT CAST(c.cycle_id AS TEXT) AS cycleId, c.inst_id AS instId,
@@ -111,7 +117,7 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
 
   for (const cycle of view === 'strategy' ? [] : cycles) {
     if ((cycle.status === closedStatus) !== (view !== 'other')) continue;
-    if (instrument && cycle.instId !== instrument) continue;
+    if (!keep(cycle.cycleId)||(instrument && cycle.instId !== instrument)) continue;
     if (direction && cycle.posSide !== direction) continue;
     const cycleFills = byCycle.get(cycle.cycleId) ?? [];
     const openedAt = validTime(cycle.openedAt);
@@ -136,7 +142,7 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
     const result=outcome(record.netWithFunding);
     const dateTime=dateBasis==='open'?record.openedAt:record.closedAt;
     const date=validTime(dateTime)===null ? null : shanghaiDay(dateTime);
-    if ((instrument && record.instId!==instrument) || (direction && record.posSide!==direction) ||
+    if (!keep(record.cycleId)||(instrument && record.instId!==instrument) || (direction && record.posSide!==direction) ||
         (profit && profit!==result) || ((start || end) && (!date || (start && date<start) || (end && date>end)))) continue;
     const { cycleId,instId,posSide,status,label,openedAt,closedAt,fillCount,financials,netWithFunding }=record;
     matches.push({cycleId,instId,posSide,status,label,openedAt,closedAt,fillCount,financials,netWithFunding,result,issuesJson:'[]'});
@@ -156,13 +162,15 @@ export function queryTradeHistory(db, { view, instrument, direction, profit, sta
     return (sort==='profit-asc'?1:-1)*(delta>0n?1:delta<0n?-1:0);
   });
   const pages = Math.max(1, Math.ceil(matches.length / pageSize));
+  const anchorIndex=anchor?matches.findIndex(row=>row.cycleId===anchor):-1;
+  if(anchorIndex>=0)page=1+Math.floor(anchorIndex/pageSize);
   const current = Number.isSafeInteger(page) ? Math.max(1, Math.min(page, pages)) : 1;
   return {
     complete, other, strategies:strategy.items.length,total: matches.length, page: current, pages,
     independentEvents:moneyEvents(index),
     strategyOverview:view==='strategy'?{financials:strategy.financials,sharedFunding:strategy.sharedFunding}:null,
     records: (allRecords ? matches : matches.slice((current - 1) * pageSize, current * pageSize))
-      .map(({ issuesJson, ...record }) => ({ ...record, issues: JSON.parse(issuesJson) })),
+      .map(({ issuesJson, ...record }) => ({ ...record, reviewed:reviewed.has(record.cycleId), issues: JSON.parse(issuesJson) })),
   };
 }
 

@@ -43,11 +43,15 @@ function calc(rows){
  const plus=sum(up.map(x=>x.net)),minus=sum(down.map(x=>x.net));
  const durations=rows.filter(x=>Number.isSafeInteger(x.openedAt)&&Number.isSafeInteger(x.closedAt)&&x.closedAt>=x.openedAt).map(x=>x.closedAt-x.openedAt);
  let running='0',peak='0',draw='0';
- const groups=Map.groupBy(known.filter(r=>Number.isSafeInteger(r.closedAt)),r=>r.closedAt), curve=[];
+ const timed=known.filter(r=>Number.isSafeInteger(r.closedAt)).sort((a,b)=>a.closedAt-b.closedAt||String(a.id??a.orderKey??'').localeCompare(String(b.id??b.orderKey??''),'en',{numeric:true}));
+ const groups=Map.groupBy(timed,r=>r.closedAt), curve=[], intraday=[];
+ let pointBalance='0';
+ for(const row of timed){pointBalance=sum([pointBalance,row.net]);intraday.push([localDay(row.closedAt),pointBalance,row.closedAt]);}
  for(const [when,rs] of [...groups].sort(([a],[b])=>a-b)){
    running=sum([running,...rs.map(x=>x.net)]);
    peak=max(peak,running);draw=max(draw,text(add(dec(peak),dec(running),-1n)));curve.push([localDay(when),running]);
  }
+ if(new Set(intraday.map(x=>x[0])).size===1)curve.splice(0,curve.length,...intraday);
  const avgUp=ratio(Number(plus),up.length),avgDown=ratio(Number(minus),down.length);
  return {count:rows.length,known:known.length,wins:up.length,losses:down.length,even:known.length-up.length-down.length,
    winRate:ratio(up.length,known.length),pnl:sum(rows.map(r=>r.pnl)),fee:sum(rows.map(r=>r.fee)),net:sum(rows.map(r=>r.net)),
@@ -55,7 +59,7 @@ function calc(rows){
    avgUp,avgDown,payoff:avgUp===null||avgDown===null?null:ratio(avgUp,-avgDown),
    profitFactor:minus===null?null:ratio(Number(plus??'0'),-Number(minus)),
    best:plus===null?null:up.map(r=>r.net).reduce(max),worst:minus===null?null:down.map(r=>r.net).reduce(min),
-   draw:known.length===rows.length&&curve.length&&[...groups.values()].flat().length===rows.length?draw:null,
+   draw:known.length===rows.length&&curve.length&&timed.length===rows.length?draw:null,
    avgHold:durations.length===rows.length?ratio(durations.reduce((a,b)=>a+b,0),durations.length):null,
    maxHold:durations.length&&durations.length===rows.length?durations.reduce((a,b)=>Math.max(a,b),0):null,curve};
 }
@@ -70,9 +74,9 @@ function grouped(rows, date='closedAt'){
 function rawLedger(db, match, start,end,direction){
  const exclusions=db.selectObject("SELECT 1 FROM sqlite_schema WHERE name='historical_reconciliation_evidence'")?
   "AND NOT EXISTS(SELECT 1 FROM historical_reconciliation_evidence e WHERE e.inst_id=f.inst_id AND e.trade_id=f.trade_id AND e.status='verified_non_execution_liquidation_penalty_marker')":"";
- const fills=db.selectObjects("SELECT f.inst_id AS instId,f.pos_side AS posSide,f.filled_at_ms AS closedAt,f.pnl,f.fee,f.fee_ccy FROM fills f WHERE 1=1 "+exclusions)
+ const fills=db.selectObjects("SELECT f.inst_id AS instId,f.pos_side AS posSide,f.filled_at_ms AS closedAt,f.trade_id AS orderKey,f.pnl,f.fee,f.fee_ccy FROM fills f WHERE 1=1 "+exclusions)
    .filter(r=>match(r)&&included(r.closedAt,start,end)).map(r=>({...r,fee:r.fee_ccy==='USDT'?r.fee:null,net:sum([r.pnl,r.fee_ccy==='USDT'?r.fee:null])}));
- const bills=db.selectObjects("SELECT inst_id AS instId,json_extract(raw_json,'$.posSide') AS posSide,ts_ms AS closedAt,ccy,funding_fee FROM bills WHERE bill_type='8' AND bill_subtype IN ('173','174')")
+ const bills=db.selectObjects("SELECT inst_id AS instId,json_extract(raw_json,'$.posSide') AS posSide,ts_ms AS closedAt,bill_id AS orderKey,ccy,funding_fee FROM bills WHERE bill_type='8' AND bill_subtype IN ('173','174')")
    .filter(r=>included(r.closedAt,start,end));
  const funds=bills.filter(match).map(r=>({...r,net:r.ccy==='USDT'?r.funding_fee:null}));
  const notClassified=direction?bills.filter(r=>match({...r,posSide:direction})&&!['long','short'].includes(r.posSide)).length:0;
@@ -93,7 +97,7 @@ export function queryStats(db,{period='all',start='',end='',instrument='',direct
   const lo=a|| (dates.length?localDay(dates[0]):null),hi=b||(dates.length?localDay(dates.at(-1)):null);
   k.frequency=dates.length&&lo&&hi?ratio(rows.length,1+(Date.parse(hi)-Date.parse(lo))/DAY):null;
   return {...k, ...(details?{periods:grouped(rows), instruments:breakdown(rows,r=>r.instId),
-   directions:breakdown(rows,r=>r.posSide??'unknown'),classes:breakdown(all,r=>r.kind), duration:breakdown(rows,r=>{
+   directions:breakdown(rows,r=>r.posSide??'unknown'),classes:breakdown(rows,r=>r.kind), duration:breakdown(rows,r=>{
     if(!Number.isSafeInteger(r.closedAt)||!Number.isSafeInteger(r.openedAt))return '未知';
     const mins=(r.closedAt-r.openedAt)/60000;
     return mins<15?'不足 15 分钟':mins<60?'15–60 分钟':mins<240?'1–4 小时':'4 小时及以上';

@@ -15,17 +15,45 @@ function list(data){
 }
 function card(title,...nodes){const n=element('section',undefined,'card dash-card');n.append(element('h2',title),...nodes);return n;}
 function rowLabel(key){return {long:'做多',short:'做空',unknown:'方向未知',ordinary:'普通交易',strategy:'策略交易'}[key]??key.replace('-USDT-SWAP','');}
+const pointName=(row,short=false)=>row?.[2]===undefined?String(row?.[0]??''):(short?localTime(row[2],'second').split(' ').at(-1):localTime(row[2],'second'));
 function spark(values){
- const data=values.map(row=>Number(row[1])).filter(Number.isFinite);
- if(!data.length)return element('p','暂无可绘制数据','trade-detail-hint');
- const low=Math.min(0,...data), high=Math.max(0,...data), span=high-low||1;
- const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg');
- svg.setAttribute('viewBox','0 0 360 120');svg.setAttribute('class','dash-curve');
- svg.setAttribute('role','img');svg.setAttribute('aria-label','累计净盈亏曲线，不是账户权益曲线');
- const p=document.createElementNS(ns,'polyline');
- p.setAttribute('points',data.map((v,i)=>(data.length===1?180:8+i*344/(data.length-1))+','+(110-(v-low)/span*100)).join(' ')+(data.length===1?' 181,'+(110-(data[0]-low)/span*100):''));
- svg.append(p);
- return svg;
+ const rows=values.filter(row=>row[1]!=null&&Number.isFinite(Number(row[1])));
+ if(!rows.length)return element('p','暂无可绘制数据','trade-detail-hint');
+ const data=rows.map(row=>Number(row[1]));
+ const low=Math.min(0,...data),high=Math.max(0,...data),span=high-low||1;
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 360 164');svg.setAttribute('class','dash-curve');
+ svg.setAttribute('role','img');svg.setAttribute('aria-label','累计净盈亏，金额单位 USDT，时间为北京时间');
+ const wrap=element('div'), selected=element('p',undefined,'trade-detail-hint');selected.setAttribute('aria-live','polite');
+ const node=(tag,attrs,content)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(content!==undefined)n.textContent=content;svg.append(n);return n;};
+ const times=rows.map(r=>r[2]??Date.parse(r[0]+'T00:00:00+08:00'));
+ const first=times[0],last=times.at(-1),width=last-first;
+ const x=i=>Number.isFinite(width)&&width>0?58+286*(times[i]-first)/width:201;
+ const y=v=>high===low?76:122-(v-low)/span*99;
+ const grid=(x1,y1,x2,y2,css)=>node('line',{x1,y1,x2,y2,class:css});
+ const label=(str,x,y,anchor='start')=>node('text',{x,y,'text-anchor':anchor,class:'curve-label'},str);
+ const axisNumber=n=>Intl.NumberFormat('zh-CN',{notation:'compact',maximumSignificantDigits:4}).format(n);
+ grid(58,23,58,122,'curve-axis');grid(58,122,344,122,'curve-axis');grid(58,y(0),344,y(0),'curve-zero');
+ for(const value of [...new Set([high,low,0])])label(axisNumber(value),54,y(value)+3,'end');
+ label('USDT',4,13);label(pointName(rows[0],true),rows.length===1?201:58,140,rows.length===1?'middle':'start');
+ if(rows.length>1)label(pointName(rows.at(-1),true),344,140,'end');
+ label('北京时间',201,158,'middle');
+ for(let i=1;i<data.length;i++){
+  const prev=data[i-1],curr=data[i],a=x(i-1),b=x(i);
+  const piece=(x1,v1,x2,v2,sign)=>grid(x1,y(v1),x2,y(v2),sign>0?'curve-up':sign<0?'curve-down':'curve-flat');
+  if(prev*curr<0){const cross=a+(b-a)*(-prev)/(curr-prev);piece(a,prev,cross,0,prev);piece(cross,0,b,curr,curr);}
+  else piece(a,prev,b,curr,curr||prev);
+ }
+ const selector=element('input');selector.type='range';selector.min=0;selector.max=String(rows.length-1);selector.step=1;
+ selector.setAttribute('aria-label','选择累计盈亏数据点');selector.hidden=rows.length<2;
+ const dot=node('circle',{r:4});
+ const pick=i=>{i=Math.max(0,Math.min(rows.length-1,i));const v=data[i];selector.value=String(i);
+  dot.setAttribute('cx',x(i));dot.setAttribute('cy',y(v));dot.setAttribute('class',v>0?'curve-up':v<0?'curve-down':'curve-flat');
+  selected.textContent=pointName(rows[i])+' · '+money(rows[i][1]);
+  selector.setAttribute('aria-valuetext',selected.textContent);};
+ selector.oninput=()=>pick(Number(selector.value));
+ svg.onclick=e=>{const rect=svg.getBoundingClientRect();if(rect.width>0){const t=(e.clientX-rect.left)/rect.width*360;let best=0;for(let i=1;i<rows.length;i++)if(Math.abs(x(i)-t)<=Math.abs(x(best)-t))best=i;pick(best);}};
+ pick(rows.length-1);wrap.append(svg,selector,selected);return wrap;
 }
 function chart(title, entries, trend=false, limit=24){
  const result=element('div',undefined,'dash-chart'), selected=element('p','点击图表项目查看金额和数量。','trade-detail-hint');
@@ -33,13 +61,16 @@ function chart(title, entries, trend=false, limit=24){
  if(trend)result.append(spark(entries));
  const bars=element('div',undefined,'dash-bars');
  const window=entries.slice(-limit), cap=window.reduce((a,x)=>Math.max(a,Math.abs(Number(x[1]))||0),1e-12);
- for(const [label,v,count] of window){
+ for(const row of window){
+   const [label,v,count]=row, caption=trend?pointName(row):rowLabel(String(label));
    const action=element('button',undefined,'dash-point');action.type='button';
-   const positive=Number(v)>=0,t=Math.max(0,Math.min(20,Math.round(Math.abs(Number(v))/cap*20)||0));
-   action.append(element('span',rowLabel(label)),element('span',v===null?'—':trend||typeof count==='number'&&typeof v==='string'?money(v):fmt(Number(v)),
-      'dash-value '+(positive?'dash-up':'dash-down')));
-   if(!trend&&t){const meter=element('meter');meter.min=0;meter.max=20;meter.value=t;meter.className=positive?'dash-up':'dash-down';meter.setAttribute('aria-hidden','true');action.append(meter);}
-   action.onclick=()=>{selected.textContent=rowLabel(label)+'：'+(count===undefined||typeof v==='string'?money(v):fmt(v)+' 笔')+
+   const sign=label==='亏损'?-1:label==='保本'?0:Math.sign(Number(v)||0), tone=sign>0?'dash-up':sign<0?'dash-down':'dash-even',t=Math.max(0,Math.min(20,Math.round(Math.abs(Number(v))/cap*20)||0));
+   action.append(element('span',caption),element('span',v===null?'—':trend||typeof count==='number'&&typeof v==='string'?money(v):fmt(Number(v)),
+      'dash-value '+tone));
+   if(!trend&&v!=null){const track=element('span',undefined,'dash-track');track.setAttribute('aria-hidden','true');
+    const fill=element('span',undefined,'dash-fill '+tone);fill.style.width=(t?t*2.5:1)+'%';
+    if(sign<0)fill.style.right='50%';else fill.style.left='50%';track.append(fill);action.append(track);}
+   action.onclick=()=>{selected.textContent=caption+'：'+(count===undefined||typeof v==='string'?money(v):fmt(v)+' 笔')+
      (typeof v==='string'&&count!==undefined?'，'+count+' 条':'');};
    bars.append(action);
  }
@@ -50,13 +81,16 @@ function chart(title, entries, trend=false, limit=24){
   const range=entries.slice(0,-limit).reverse(), select=element('select');
   select.setAttribute('aria-label','选择较早的数据');
   select.append(new Option('选择日期', ''));
-  range.forEach(([d],i)=>select.append(new Option(rowLabel(d),String(i))));
+  range.forEach(([d],i)=>select.append(new Option(trend?pointName(range[i]):rowLabel(String(d)),String(i))));
   select.onchange=()=>{if(select.value!==''){const [d,v,c]=range[Number(select.value)];selected.textContent=rowLabel(d)+'：'+money(v)+(c==null?'':'，'+c+' 条');}};
   more.append(select);result.append(more);
  }
  return card(title,result);
 }
-function rowsOfCurve(rows){return [...new Map(rows).entries()];}
+function rowsOfCurve(rows){
+ if(rows.length&&rows.every(r=>r[0]===rows[0][0]))return rows;
+ return [...new Map(rows.map(r=>[r[0],[r[0],r[1]]])).values()];
+}
 const hold=v=>v==null?'—':duration(0,v);
 const sf=by('stats-filters'), custom=[...sf.querySelectorAll('.stats-custom')];
 let homeData=null,period=initialUI.homePeriod??'all', tick=0, homeTick=0, statsGranularity='day';
@@ -69,7 +103,7 @@ function homePerformance(){
  for(const b of by('home-period').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.period===period));
  if(!v){n.replaceChildren(element('p','导入或恢复数据库后即可查看。','trade-detail-hint'));return;}
  n.replaceChildren(element('p','普通完整交易 · 不含资金费 · 按北京时间平仓日期','trade-detail-hint'),
-   list([['净盈亏',money(v.net)],['完整交易',fmt(v.count)],['胜率',percent(v.winRate)],['手续费',money(v.fee)]]),spark(v.curve));
+   list([['净盈亏',money(v.net)],['完整交易',fmt(v.count)],['胜率',percent(v.winRate)],['手续费',money(v.fee)]]),spark(rowsOfCurve(v.curve)));
 }
 by('home-period').onclick=e=>{if(e.target.dataset.period){period=e.target.dataset.period;saveUI('homePeriod',period);homePerformance();}};
 async function refreshHome(){

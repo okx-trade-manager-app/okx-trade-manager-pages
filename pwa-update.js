@@ -58,6 +58,7 @@ apply.onclick=()=>{
   const waiting=registration?.waiting;
   if(!waiting || applying) return;
   if(databaseBusy()||syncBusy()||reviewBusy()) { feedback.textContent='请等当前数据库操作结束后再更新。'; return; }
+  window.dispatchEvent(new Event('okx-before-update'));
   applying=true;
   document.documentElement.dataset.appUpdating='1';
   check.disabled=apply.disabled=true;

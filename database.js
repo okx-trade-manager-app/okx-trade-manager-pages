@@ -26,7 +26,8 @@ function renderSummary(value) {
   status.textContent = value ? '已就绪' : '未导入';
   homeStatus.textContent = value ? '手机本地数据库已就绪' : '手机本地数据库未导入';
   details.hidden = !value;
-  for (const field of details.querySelectorAll('[data-db-field]')) {
+  document.querySelector('#database-technical').hidden=!value;
+  for (const field of document.querySelectorAll('[data-db-field]')) {
     const name = field.dataset.dbField;
     field.textContent = value ? (name === 'version' ? 'V' + value.version : String(value[name])) : '';
   }

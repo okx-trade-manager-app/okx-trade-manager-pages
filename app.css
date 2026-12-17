@@ -524,3 +524,30 @@ body:has(.trade-detail[open]) { overflow: hidden; }
 .review-card p{grid-column:1/-1;margin:0;}
 .review-card button{text-align:start;}
 .review-legacy{white-space:pre-wrap;overflow-wrap:anywhere;}
+
+/* On touch, controls remain tappable and edit fields remain selectable. */
+body {overscroll-behavior-y:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+:is(input,textarea,[contenteditable="true"]){user-select:text;-webkit-user-select:text;-webkit-touch-callout:default}
+:is(button,a,summary,.dash-curve,.trade-card){touch-action:manipulation}
+.trade-card .trade-review-trigger{position:relative;z-index:1;min-height:38px;margin-top:.35rem}
+.trade-pagination,.trade-jump{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem}
+.trade-jump input{width:4rem;font:inherit}
+.review-long,.review-quick-tag,#review-filter-shell form{display:grid;gap:.65rem}
+.review-long[open] summary,.review-quick-tag[open] summary{margin-bottom:.5rem}
+.dash-curve{width:100%;height:auto;min-height:125px}
+.curve-label{font:10px system-ui;fill:currentColor}
+.curve-axis{stroke:#929fac;stroke-width:1}
+.curve-zero{stroke:#687687;stroke-dasharray:4 4}
+.curve-up{stroke:#21805c;fill:#21805c;stroke-width:2.5}
+.curve-down{stroke:#aa3448;fill:#aa3448;stroke-width:2.5}
+.curve-flat{stroke:#687687;fill:#687687;stroke-width:2.5}
+.dash-even{color:#687687}
+.dash-track{grid-column:1/-1;position:relative;height:.5rem;background:#e8edf1;border-radius:.3rem}
+.dash-track::before{content:'';position:absolute;left:50%;height:100%;border-left:1px solid #7a8793}
+.dash-fill{position:absolute;display:block;background:currentColor;height:100%;border-radius:.3rem}
+[data-page] :is(h1,h2,.trade-list){scroll-margin-bottom:5rem}
+#pull-status{position:fixed;top:env(safe-area-inset-top,0px);left:50%;transform:translateX(-50%);z-index:5;padding:.45rem .8rem;border-radius:12px;background:#242f42;color:white;pointer-events:none}
+
+html{overscroll-behavior-y:none}
+
+html,.trade-detail-body{overflow-anchor:none}
